@@ -1,4 +1,4 @@
-# AI Roadmap Platform: design (draft for approval)
+# VertexLumia: design (draft for approval)
 
 Date: 2026-12-15. Status: written for approval, nothing built yet.
 
@@ -194,7 +194,7 @@ The super admin account has its own area, hidden from every company user.
 - Client terms and a data-processing agreement, checked by a lawyer. They must disclose the super admin's ability to log in to a company, and the limits of masking free text.
 - Which "other" systems to support after Salesforce and HubSpot.
 - Confirm retention periods (login history, chats, stored query results).
-- The product name.
+- Product name: VertexLumia (chosen). Still needs a domain check and a trademark search before launch.
 
 ## 19. My calls to check
 
