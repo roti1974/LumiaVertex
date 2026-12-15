@@ -317,3 +317,22 @@ describe('structure', () => {
     expect(m![0]).not.toMatch(/pools\.data|pools\.control\b|\bpools\b(?!\.consoleControl)/);
   });
 });
+
+describe('console_role cannot create privileged users', () => {
+  it('cannot insert a users row directly, so not a super_admin', async () => {
+    const c = env.pools.consoleControl;
+    await expect(
+      c.query("insert into users (company_id, email, role) values (null, $1, 'super_admin')", [`sa-${randomUUID()}@x.test`]),
+    ).rejects.toMatchObject({ code: '42501' });
+    await expect(
+      c.query("insert into users (company_id, email, role) values ($1, $2, 'company_admin')", [A.companyId, `ca-${randomUUID()}@x.test`]),
+    ).rejects.toMatchObject({ code: '42501' });
+  });
+
+  it('can still create a company with its support user (and only a support user)', async () => {
+    const { companyId, supportUserId } = await createCompany(env.pools.consoleControl, env.clock, { name: 'Viaconsole' });
+    const r = await db().query('select company_id, role, password_hash, email from users where id = $1', [supportUserId]);
+    expect(r.rows[0]).toMatchObject({ company_id: companyId, role: 'support', password_hash: null });
+    expect(r.rows[0].email).toBe(`support+${companyId}@vertexlumia.invalid`);
+  });
+});

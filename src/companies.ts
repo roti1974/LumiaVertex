@@ -16,11 +16,8 @@ export async function createCompany(
       [p.name, now],
     );
     const companyId = c.rows[0]!.id;
-    const u = await client.query<{ id: string }>(
-      `insert into users (company_id, email, role, password_hash, created_at)
-       values ($1, $2, 'support', null, $3) returning id`,
-      [companyId, `support+${companyId}@vertexlumia.invalid`, now],
-    );
+    // console_role cannot insert users; this function can only create the support user.
+    const u = await client.query<{ id: string }>('select create_support_user($1, $2) as id', [companyId, now]);
     await client.query(
       `insert into usage_limits (company_id, tokens_per_day, tokens_per_week, tokens_per_month, max_rows_per_query)
        select $1, tokens_per_day, tokens_per_week, tokens_per_month, max_rows_per_query from default_limits`,
