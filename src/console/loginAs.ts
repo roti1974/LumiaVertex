@@ -30,13 +30,15 @@ export async function loginAsRoutes(
   app.post('/console/companies/:id/login-as', async (req, reply) => {
     const id = uuid.safeParse((req.params as { id: string }).id);
     const company = id.success
-      ? (await authDb.query<{ name: string; support_id: string | null }>(
-          `select c.name, (select u.id from users u where u.company_id = c.id and u.role = 'support' and u.status = 'active' limit 1) as support_id
+      ? (await authDb.query<{ name: string; status: string; support_id: string | null }>(
+          `select c.name, c.status, (select u.id from users u where u.company_id = c.id and u.role = 'support' and u.status = 'active' limit 1) as support_id
            from companies c where c.id = $1`,
           [id.data],
         )).rows[0]
       : undefined;
     if (!id.success || !company?.support_id) return reply.code(404).send({ error: 'not_found' });
+
+    if (company.status === 'suspended') return reply.code(409).send({ error: 'company_suspended' });
 
     const p = body.safeParse(req.body);
     const saId = req.session!.userId;

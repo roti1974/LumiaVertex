@@ -125,6 +125,25 @@ describe('log in as', () => {
     expect(r2.statusCode).toBe(404);
   });
 
+  it('suspended company is 409 before TOTP: no session, no event, no cookie; super admin session still works', async () => {
+    const S = await mkCompany('Suspended Co');
+    await db().query("update companies set status = 'suspended' where id = $1", [S.companyId]);
+    const sessions = () => db().query('select count(*)::int n from sessions').then((r) => r.rows[0].n);
+    const before = await sessions();
+    const sa = await asUser(saId);
+    env.clock.advance(31_000);
+    const r = await env.app.inject({
+      method: 'POST', url: `/console/companies/${S.companyId}/login-as`, payload: { totp: good() }, ...sa,
+    });
+    expect(r.statusCode).toBe(409);
+    expect(r.json().error).toBe('company_suspended');
+    expect(r.headers['set-cookie']).toBeUndefined();
+    expect(await sessions()).toBe(before + 1); // only the super admin session made above
+    const ev = await db().query("select 1 from login_events where company_id = $1 and outcome = 'login_as_start'", [S.companyId]);
+    expect(ev.rowCount).toBe(0);
+    expect((await env.app.inject({ method: 'GET', url: '/console/companies', ...sa })).statusCode).toBe(200);
+  });
+
   it('unknown company is 404', async () => {
     expect((await loginAs(randomUUID(), good())).r.statusCode).toBe(404);
   });
