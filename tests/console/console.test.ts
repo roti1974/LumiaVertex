@@ -6,7 +6,7 @@ import { hashPassword } from '../../src/auth/password.js';
 import { createSession } from '../../src/auth/sessions.js';
 import { getAiSettingsForCompany } from '../../src/aiSettings.js';
 import { createCompany } from '../../src/companies.js';
-import { makeTestEnv, type TestEnv } from '../helpers/testApp.js';
+import { flushMail, makeTestEnv, type TestEnv } from '../helpers/testApp.js';
 
 let env: TestEnv;
 const PW = 'correct horse battery staple';
@@ -334,5 +334,58 @@ describe('console_role cannot create privileged users', () => {
     const r = await db().query('select company_id, role, password_hash, email from users where id = $1', [supportUserId]);
     expect(r.rows[0]).toMatchObject({ company_id: companyId, role: 'support', password_hash: null });
     expect(r.rows[0].email).toBe(`support+${companyId}@vertexlumia.invalid`);
+  });
+});
+
+describe('console_role cannot forge invitations', () => {
+  const hash = () => randomUUID().replace(/-/g, '');
+  const fn = (role: string | null, companyId: string | null) =>
+    env.pools.consoleControl.query(
+      'select create_company_invitation($1, $2, $3, $4, $5, $6) as id',
+      [companyId, `inv-${randomUUID()}@x.test`, role, hash(), saId, new Date(env.clock.now().getTime() + 3_600_000)],
+    );
+
+  it('cannot insert into invitations directly', async () => {
+    await expect(
+      env.pools.consoleControl.query(
+        "insert into invitations (company_id, email, role, token_hash, expires_at) values (null, $1, 'super_admin', $2, now() + interval '1 hour')",
+        [`sa-${randomUUID()}@x.test`, hash()],
+      ),
+    ).rejects.toMatchObject({ code: '42501' });
+  });
+
+  it('create_company_invitation refuses super_admin, a null company, and other roles', async () => {
+    await expect(fn('super_admin', A.companyId)).rejects.toThrow();
+    await expect(fn('support', A.companyId)).rejects.toThrow();
+    await expect(fn('company_admin', null)).rejects.toThrow();
+    await expect(fn(null, A.companyId)).rejects.toThrow();
+  });
+
+  it('create_company_invitation accepts company_admin and member for a company', async () => {
+    for (const role of ['company_admin', 'member']) {
+      const r = await fn(role, A.companyId);
+      expect(r.rows[0].id).toMatch(/^[0-9a-f-]{36}$/);
+    }
+  });
+
+  it('app_control cannot execute create_company_invitation', async () => {
+    await expect(
+      db().query("select create_company_invitation($1, 'z@x.test', 'member', 'h', null, now() + interval '1 hour')", [A.companyId]),
+    ).rejects.toMatchObject({ code: '42501' });
+  });
+
+  it('console create-company sends the admin invite and it can be accepted', async () => {
+    const r = await call('POST', '/console/companies', { name: 'Hooli', adminEmail: 'gavin@hooli.test' });
+    expect(r.statusCode).toBe(201);
+    await flushMail(env.mailer);
+    const link = env.mailer.sent.at(-1)!.text.match(/\/invite\/([A-Za-z0-9_-]+)/)![1]!;
+    const acc = await env.app.inject({
+      method: 'POST',
+      url: '/invites/accept',
+      payload: { token: link, password: 'correct horse battery staple 9' },
+    });
+    expect(acc.statusCode).toBe(200);
+    const u = await db().query("select role, company_id from users where email = 'gavin@hooli.test'");
+    expect(u.rows[0]).toMatchObject({ role: 'company_admin', company_id: r.json().companyId });
   });
 });

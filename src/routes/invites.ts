@@ -24,16 +24,31 @@ export async function createInvite(
     invitedBy: string | null;
     actingSuperAdminId?: string | null;
     baseUrl: string;
+    /**
+     * Set when `db` is the console pool. console_role cannot insert into invitations; it creates
+     * company invitations through the create_company_invitation database function instead.
+     */
+    viaConsoleFunction?: boolean;
   },
 ): Promise<{ link: string; inviteId: string }> {
   const token = randomBytes(32).toString('base64url');
   const now = clock.now();
   const email = p.email.trim().toLowerCase();
-  const r = await db.query<{ id: string }>(
-    `insert into invitations (company_id, email, role, token_hash, invited_by, expires_at, created_at)
-     values ($1, $2, $3, $4, $5, $6, $7) returning id`,
-    [p.companyId, email, p.role, hashToken(token), p.invitedBy, new Date(now.getTime() + INVITE_TTL_MS), now],
-  );
+  const expiresAt = new Date(now.getTime() + INVITE_TTL_MS);
+  const r = p.viaConsoleFunction
+    ? await db.query<{ id: string }>('select create_company_invitation($1, $2, $3, $4, $5, $6) as id', [
+        p.companyId,
+        email,
+        p.role,
+        hashToken(token),
+        p.invitedBy,
+        expiresAt,
+      ])
+    : await db.query<{ id: string }>(
+        `insert into invitations (company_id, email, role, token_hash, invited_by, expires_at, created_at)
+         values ($1, $2, $3, $4, $5, $6, $7) returning id`,
+        [p.companyId, email, p.role, hashToken(token), p.invitedBy, expiresAt, now],
+      );
   await db.query(
     `insert into audit_events (company_id, actor_user_id, action, detail, created_at)
      values ($1, $2, 'invite_created', $3, $4)`,

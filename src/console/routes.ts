@@ -153,6 +153,7 @@ export async function consoleRoutes(app: FastifyInstance, opts: ConsoleDeps): Pr
       role: 'company_admin' as const,
       invitedBy: actor(req),
       baseUrl: config.appBaseUrl,
+      viaConsoleFunction: true,
     };
     if (found) {
       await rehearseInvite(db, clock, invite);
