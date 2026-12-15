@@ -14,7 +14,7 @@ export interface Pools {
 
 /** There is deliberately no console pool for the data database. */
 export function createPools(cfg: Config): Pools {
-  return {
+  const pools: Pools = {
     control: new pg.Pool({
       connectionString: roleUrl(cfg, 'app_control', cfg.appControlPassword, cfg.controlDb),
     }),
@@ -25,4 +25,9 @@ export function createPools(cfg: Config): Pools {
       connectionString: roleUrl(cfg, 'console_role', cfg.consoleRolePassword, cfg.controlDb),
     }),
   };
+  // An idle client dropped by the server (restart, admin termination) must not crash the process.
+  for (const [name, pool] of Object.entries(pools)) {
+    pool.on('error', (err: Error) => console.error(`pg pool ${name}: idle client error: ${err.message}`));
+  }
+  return pools;
 }
