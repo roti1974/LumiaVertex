@@ -1,0 +1,161 @@
+# AI Roadmap Platform: design (draft for approval)
+
+Date: 2026-12-15. Status: written for approval, nothing built yet.
+
+## 1. Intent and why
+
+Turn the AI Automation Roadmap board into a secure multi-company web app on the owner's own AWS server. Each company that signs up connects its own business systems (for example HubSpot, Salesforce, others). An AI agent then does the investigative work for that company:
+
+- **Auto-discovery** finds bottlenecks and proposes AI use cases per supply-chain stage.
+- **Play** on a card fills that card in from the company's own data.
+- **Chat** on a card lets people work through the card with an assistant that asks guiding questions.
+
+Why: the company no longer hand-builds its roadmap each quarter. It refreshes from its live data, with every figure traceable to a query. It runs on infrastructure the owner controls because it handles customer business data.
+
+## 2. Users and roles
+
+- **Platform admin** (the owner). Creates companies, invites each company's first admin, sees metadata and usage for all companies. Does not see any company's chat or card content by default (see section 9).
+- **Company admin.** Invites and removes that company's users, connects and disconnects systems, sees that company's login history and usage, deletes chats.
+- **Member.** Uses the board, Play, Chat and Auto-discovery for their company.
+- No public sign-up. Every account is created by invitation.
+
+## 3. Goals, non-goals, anti-goals
+
+**Goals**
+- Strict isolation: no user ever sees or mixes another company's data.
+- Strong login: username and password, then an emailed one-time code on every login.
+- Per-company discovery, Play and Chat, built on that company's systems.
+- Full history: login history, plus every chat and card state, per card per company.
+- Every number the AI shows traces to a stored query.
+
+**Non-goals (v1)**
+- Billing and payments (usage is metered, not charged).
+- Writing to a company's systems. Everything is read-only.
+- Single sign-on, mobile apps, scheduled weekly discovery runs.
+- Anthropic's Managed Agents (beta; the Agent SDK was chosen).
+
+**Anti-goals (would make it a failure even if it works)**
+- Any cross-company data visible, even once.
+- The AI deciding who may see what.
+- A figure shown with no source query.
+- Any action that changes data in a client's system.
+
+## 4. Constraints and facts
+
+- The Agent SDK needs an Anthropic API key. Claude.ai login is not allowed for products built on it. Cost is API token usage.
+- The SDK saves sessions as files on the machine that runs them. A session can only be resumed where its file exists, unless a session store copies it elsewhere.
+- The agent reads untrusted text (emails, notes, transcripts), so prompt injection is assumed. Access limits must hold even if the AI is fooled.
+- Do not use the name "Claude Code" in the product. Use "Powered by Claude" if Claude is named.
+- The company handles its clients' customer data and sends it to Anthropic's API. Terms and a data-processing agreement for clients are needed (legal check, see section 16).
+
+## 5. Approaches considered
+
+| Decision | Chosen | Why / what was rejected |
+|---|---|---|
+| Who runs the agent | Agent SDK inside the owner's own app (option 1) | Matches the request and keeps sessions and records on the owner's server. Rejected: separate worker services (more parts than needed now); Managed Agents (beta, history held by Anthropic, not the SDK asked for). |
+| Data access | Live read-only access to each company's own systems | The owner chose live read-only. Rejected: nightly snapshots (older data, more to build). |
+| Isolation | Start with shared app plus one agent process per session. Move to one container per session before the first outside company. Own company is first tenant. | Container-per-session is stronger but costs more and adds 20 to 40 s start-up. A separate stack per company is too heavy for now. |
+| Skills | One shared "card coach" skill and one "stage investigator" skill, both generic | A skill per card is not needed because each card carries its own text. |
+
+## 6. Architecture
+
+- **Web app and API:** TypeScript on Node, the board UI ported from the existing page. Behind an AWS load balancer with HTTPS.
+- **Database:** Postgres (encrypted, private network) with company ID on every table and row-level security.
+- **Agent runner:** a separate module with one job: run one agent session for one company with exactly that company's credentials and tools. Built as one replaceable piece so the container-per-session upgrade is a swap.
+- **Storage:** S3 for session copies, one prefix and one encryption key per company.
+- **Secrets:** AWS Secrets Manager and KMS, with a separate key per company for stored credentials.
+- **Email:** AWS SES for one-time codes.
+- **Hosting:** container (Fargate or EC2), CloudWatch logs, web application firewall.
+
+## 7. Login and account security
+
+- Password stored hashed with argon2id. Minimum length enforced, common passwords rejected.
+- **Every login** requires a 6-digit emailed code after the password: single use, stored hashed, valid 10 minutes, 5 wrong tries then locked, resend limits.
+- Session cookie is HttpOnly, Secure and SameSite strict. Idle timeout and absolute timeout. Protection against request forgery.
+- Rate limiting per IP and per account. Temporary lockout after repeated failures, with an email notice to the user.
+- Password reset needs a code sent to the registered email, and the old sessions are ended.
+- Invitation links are single-use and expire.
+
+## 8. Multi-company isolation
+
+Isolation is enforced by code, database and credentials. It is never left to the AI.
+
+- Every table carries `company_id`. The app connects to Postgres as a role that cannot bypass row-level security. A query without the company set returns nothing.
+- Each agent session receives only: that company's connector credentials, tools restricted to read-only, a throwaway working folder, and that company's system profile. No shared memory, no shared files.
+- Tool allowlist is explicit. No shell, no file read or write, no web access in sessions that touch company data. Only that company's approved read-only connector tools.
+- Credentials are encrypted per company. They never appear in prompts, logs or the UI after saving.
+- Session files live in a per-company folder and are copied to the company's own storage prefix, then removed from the server's disk after each run. The database is the source of truth for chat history.
+- Automated tests run on every release and must pass: a user from company A cannot fetch any company B card, chat, session, connector, login record or file; an agent session for A, even when told to read B, has no route to B's data.
+- Before the first outside company: each session runs in its own container receiving only that company's secrets.
+
+## 9. History, state and audit
+
+Saved per company, never shared across companies:
+
+- **Login history:** user, company, time, IP, device, success or failure, code failures, lockouts, logout. Kept 24 months (my call). Visible to that company's admin and to the platform admin.
+- **Chats:** every message with company, card, thread, author, time, and the queries the AI ran. One session per thread, resumable. Threads belong to a card in a company, are shared with that company's users, and each message is tagged with its author.
+- **Card state:** every edit keeps who, when and what changed. Play and discovery results are drafts until a person accepts them.
+- **Agent runs:** status, duration, tokens and cost, which queries ran.
+- **Deletion:** a company admin can delete a thread, which removes the database copy, the session copies and the stored query results. Company offboarding purges everything.
+- **Support access:** the platform admin sees metadata only. Viewing a company's content requires a time-limited grant from that company's admin, and it is logged (my call).
+
+## 10. Connecting systems
+
+- v1 connectors: Salesforce (OAuth, read-only scopes), HubSpot (OAuth or private app token with read scopes), and "other" through an API key or a remote MCP server address entered by the company admin.
+- For each connection the admin sees the list of available tools and marks which are allowed. Tools that look like they write are off by default. Only allowed read tools reach the agent.
+- A connection test and status show on the settings page.
+- **System profile:** after connecting, the agent maps the system: which objects and fields exist, how full they are, stage names, picklist values, volumes. It saves only aggregate statistics and a few masked samples, per company, and refreshes on request. Discovery, Play and Chat all read this profile, since no schema is assumed.
+
+## 11. Board and sample cards
+
+- The existing Board, Table, Summary and Process flow views carry over.
+- **No company-specific content anywhere:** the samples and skills are rewritten generically. Remove all names, case numbers, field names and figures from the current board. Keep industry examples that cite public sources.
+- Sample cards are reference only and read-only. A new company's board starts from a copy of the samples, with its own state from then on.
+- Card fields: title, what it is, examples, evidence, source or proof, KPIs, impact inputs and result, status, priority, notes.
+
+## 12. Play
+
+- Starts one agent session for that card. Inputs: the card, the company's system profile, and generic conventions.
+- The agent plans read-only queries, runs them, and writes a draft of the card fields.
+- Every number in the draft references the query that produced it. The server checks that the number appears in the stored result; unsupported numbers are removed.
+- The user sees live progress, can cancel, and accepts or edits the draft. Each run has a spending cap.
+
+## 13. Chat
+
+- Opens the card's chat thread, resuming that thread's session.
+- The shared "card coach" skill asks guiding questions on the issue, root cause, data, impact and resolutions or AI fixes, and can run read-only queries to answer.
+- Per card per company, history kept as in section 9.
+
+## 14. Auto-discovery tab
+
+- One card per supply-chain stage and sub-stage. Default list: Marketing, Sales, Quote, Pre-shipping, Support and tracking, Fulfilment, Trucking, Customs release, and others. Editable per company.
+- **Run** on a stage: the "stage investigator" skill uses the company's profile and read-only queries to look for bottlenecks, quantifies the impact, and proposes AI use cases.
+- Output goes to a **review inbox** as draft use-case cards with evidence (numbers with their queries), the impact estimate and its assumptions, and a proposed fix. Accepting moves the card to the matching topic lane with a "discovered" badge.
+- "Run all stages" button, with spending caps per run and per company per month.
+
+## 15. Build order
+
+0. Foundations: login, one-time codes, companies and roles, row-level security, history tables, isolation tests.
+1. Board, generic sample cards, Salesforce and HubSpot connections, system profile.
+2. Play and Chat.
+3. Auto-discovery.
+4. Container per session, before the first outside company. Until then only the owner's own company is a tenant.
+
+## 16. Needed from the owner
+
+- An Anthropic API key under the owner's commercial account, plus review of retention and data terms.
+- AWS account details, a domain, and a verified sender address for email.
+- Client terms and a data-processing agreement, checked by a lawyer.
+- Which "other" systems to support after Salesforce and HubSpot.
+- Confirm retention periods (login history, chats, stored query results).
+- The product name.
+
+## 17. My calls to check
+
+- Login history kept 24 months.
+- Chat threads shared within a company, not private per user.
+- Platform admin sees metadata only; content needs the company's grant.
+- No web access in data sessions.
+- Numbers without a source query are removed from drafts.
+- System profile stores aggregates and masked samples only.
+- TypeScript, Postgres and Fargate or EC2.
