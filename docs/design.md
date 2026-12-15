@@ -198,6 +198,11 @@ The super admin account has its own area, hidden from every company user.
   - tokens: a limit per day, per week and per month;
   - rows: a maximum number of rows returned per query.
 - **How limits work:** the agent runner checks the limits before every run and during it. When a token limit is reached the run stops with a clear message, and the company admin is told. When the row limit cuts a result short, the result is marked "truncated", and any figure built from it is flagged so it is never presented as complete (my call). The super admin is warned at 80% of a limit, and a new company starts from default limits the super admin sets (my call).
+- **AI settings (super admin only):**
+  - **Anthropic API key:** pasted once, stored encrypted (Secrets Manager in production); afterwards the screen shows only the last 4 characters. It can be replaced or removed but never read back, and it never appears in logs, prompts or company screens.
+  - **Model:** a platform default model, with an optional different model per company. The agent runner reads the company's model, else the default, at the start of each run.
+  - Every change is logged with who and when.
+- **Consumption view:** per company, tokens used today, this week and this month (and the cost estimate) against its limits, plus a total across all companies.
 - **Company view of usage:** company admins can see their own usage against the limits, read-only (my call).
 - Because this access exists, client terms must disclose it (section 18).
 
