@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { z } from 'zod';
 
 export type AppEnv = 'dev' | 'test' | 'production';
@@ -27,6 +28,35 @@ const SERVER_SECRETS = [
 const key32 = (name: string) =>
   z.string().refine((v) => Buffer.from(v, 'base64').length === 32, `${name} must be 32 bytes, base64`);
 
+export type TrustProxy = false | number | string[];
+
+function isCidrOrIp(v: string): boolean {
+  const [addr, prefix, ...rest] = v.split('/');
+  if (rest.length || !addr) return false;
+  const fam = isIP(addr);
+  if (!fam) return false;
+  if (prefix === undefined) return true;
+  if (!/^\d{1,3}$/.test(prefix)) return false;
+  return Number(prefix) <= (fam === 4 ? 32 : 128);
+}
+
+/**
+ * TRUST_PROXY: unset, empty or 0 = off (X-Forwarded-For ignored); a positive integer = that many
+ * proxy hops; otherwise a comma-separated list of proxy IPs/CIDRs. `true` (trust everyone) is never accepted.
+ */
+const trustProxy = z
+  .string()
+  .optional()
+  .transform((v, ctx): TrustProxy => {
+    const t = (v ?? '').trim();
+    if (t === '' || t === '0') return false;
+    if (/^\d+$/.test(t)) return Number(t);
+    const list = t.split(',').map((x) => x.trim());
+    if (list.every(isCidrOrIp)) return list;
+    ctx.addIssue({ code: 'custom', message: 'TRUST_PROXY must be a hop count or a list of IPs/CIDRs' });
+    return z.NEVER;
+  });
+
 const schema = z.object({
   APP_ENV: z.enum(['dev', 'test', 'production']).default('dev'),
   PG_HOST: z.string().default('localhost'),
@@ -39,6 +69,7 @@ const schema = z.object({
   APP_CONTROL_PASSWORD: z.string().optional(),
   CONSOLE_ROLE_PASSWORD: z.string().optional(),
   APP_BASE_URL: z.string().default('http://localhost:3000'),
+  TRUST_PROXY: trustProxy,
   SUPER_ADMIN_EMAIL: z.string().optional(),
   // AES-256-GCM keys, 32 bytes base64 (openssl rand -base64 32).
   TOTP_ENC_KEY: key32('TOTP_ENC_KEY').optional(),
@@ -67,6 +98,7 @@ export interface Config {
   superAdminEmail: string | undefined;
   sesFrom: string | undefined;
   sesRegion: string | undefined;
+  trustProxy: TrustProxy;
 }
 
 export class ConfigError extends Error {}
@@ -111,6 +143,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     superAdminEmail: e.SUPER_ADMIN_EMAIL?.trim() || undefined,
     sesFrom: e.SES_FROM?.trim() || undefined,
     sesRegion: (e.SES_REGION ?? e.AWS_REGION)?.trim() || undefined,
+    trustProxy: e.TRUST_PROXY,
   };
 }
 

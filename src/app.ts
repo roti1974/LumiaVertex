@@ -1,6 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Clock } from './clock.js';
-import type { Config } from './config.js';
+import type { Config, TrustProxy } from './config.js';
 import type { Pools } from './db/pools.js';
 import { assertMailerAllowed, type Mailer } from './mail/mailer.js';
 import { sessionPlugin } from './auth/sessions.js';
@@ -18,9 +18,20 @@ export interface AppDeps {
   config: Config;
 }
 
+/**
+ * Never `true`: only the configured hop count or proxy addresses may set req.ip from X-Forwarded-For.
+ * Fastify 5 ignores a bare number (fail closed), so a hop count becomes an explicit function that trusts
+ * the nearest `n` hops. Use a hop count only when the app is reachable solely through the proxy;
+ * a list of proxy addresses is safer.
+ */
+function trustProxyOption(tp: TrustProxy): false | string[] | ((addr: string, hop: number) => boolean) {
+  if (typeof tp === 'number') return (_addr, hop) => hop < tp;
+  return tp;
+}
+
 export function buildApp(deps: AppDeps): FastifyInstance {
   assertMailerAllowed(deps.config, deps.mailer);
-  const app = Fastify();
+  const app = Fastify({ trustProxy: trustProxyOption(deps.config.trustProxy) });
   app.register(sessionPlugin, { db: deps.pools.control, clock: deps.clock });
   app.register(authRoutes, {
     db: deps.pools.control,
