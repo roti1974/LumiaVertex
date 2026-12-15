@@ -183,6 +183,22 @@ describe('login flow', () => {
     expect((await login('nobody@acme.test', PW, ip)).statusCode).toBe(200);
   });
 
+  it('the limit cannot be bypassed by varying the query string', async () => {
+    for (const path of ['/auth/login', '/auth/verify']) {
+      const ip = path === '/auth/login' ? '192.0.2.150' : '192.0.2.151';
+      const payload =
+        path === '/auth/login'
+          ? { email: 'nobody@acme.test', password: PW }
+          : { pendingId: randomUUID(), code: '123456' };
+      for (let i = 0; i < 20; i++) {
+        const r = await env.app.inject({ method: 'POST', url: `${path}?n=${i}`, remoteAddress: ip, payload });
+        expect(r.statusCode).not.toBe(429);
+      }
+      const r = await env.app.inject({ method: 'POST', url: `${path}?n=99`, remoteAddress: ip, payload });
+      expect(r.statusCode).toBe(429);
+    }
+  });
+
   it('verify is rate limited per IP too', async () => {
     const ip = '192.0.2.99';
     for (let i = 0; i < 20; i++) expect((await verify(randomUUID(), '123456', ip)).statusCode).toBe(401);

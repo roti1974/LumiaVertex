@@ -65,8 +65,9 @@ export async function authRoutes(
   ) => recordLoginEvent(db, { userId: u?.id ?? null, companyId: u?.company_id ?? null, email, kind, ...ctx(req) });
 
   app.addHook('onRequest', async (req, reply) => {
-    if (req.method === 'POST' && (req.url === '/auth/login' || req.url === '/auth/verify')) {
-      if (!limiter.hit(`${req.url}|${req.ip}`)) return reply.code(429).send({ error: 'rate_limited' });
+    const route = req.routeOptions.url;
+    if (req.method === 'POST' && (route === '/auth/login' || route === '/auth/verify')) {
+      if (!limiter.hit(`${route}|${req.ip}`)) return reply.code(429).send({ error: 'rate_limited' });
     }
   });
 
