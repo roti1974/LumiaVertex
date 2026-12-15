@@ -101,13 +101,15 @@ describe('log in as', () => {
     const admin = await asUser(A.adminId);
     const h = await env.app.inject({ method: 'GET', url: '/company/login-history', ...admin });
     const start = h.json().events.find((e: { outcome: string }) => e.outcome === 'login_as_start');
-    expect(start.detail).toEqual({ actingSuperAdminId: saId });
+    expect(start.detail).toEqual({ actingSuperAdminId: saId, label: 'Platform support' });
     expect(start.userId).toBe(A.supportUserId);
+    expect(start.email).toBe(`support+${A.companyId}@vertexlumia.invalid`);
     const out = await env.app.inject({ method: 'POST', url: '/auth/logout', ...acting! });
     expect(out.statusCode).toBe(200);
     const h2 = await env.app.inject({ method: 'GET', url: '/company/login-history', ...admin });
     const end = h2.json().events.find((e: { outcome: string }) => e.outcome === 'login_as_end');
-    expect(end.detail).toEqual({ actingSuperAdminId: saId });
+    expect(end.detail).toEqual({ actingSuperAdminId: saId, label: 'Platform support' });
+    expect(end.email).toBe(`support+${A.companyId}@vertexlumia.invalid`);
     expect(h2.json().events.find((e: { outcome: string }) => e.outcome === 'logout')).toBeUndefined();
   });
 

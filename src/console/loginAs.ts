@@ -30,9 +30,12 @@ export async function loginAsRoutes(
   app.post('/console/companies/:id/login-as', async (req, reply) => {
     const id = uuid.safeParse((req.params as { id: string }).id);
     const company = id.success
-      ? (await authDb.query<{ name: string; status: string; support_id: string | null }>(
-          `select c.name, c.status, (select u.id from users u where u.company_id = c.id and u.role = 'support' and u.status = 'active' limit 1) as support_id
-           from companies c where c.id = $1`,
+      ? (await authDb.query<{ name: string; status: string; support_id: string | null; support_email: string | null }>(
+          `select c.name, c.status, s.id as support_id, s.email as support_email
+           from companies c
+           left join lateral (select u.id, u.email from users u
+                              where u.company_id = c.id and u.role = 'support' and u.status = 'active' limit 1) s on true
+           where c.id = $1`,
           [id.data],
         )).rows[0]
       : undefined;
@@ -54,7 +57,7 @@ export async function loginAsRoutes(
     await recordLoginEvent(authDb, {
       userId: company.support_id,
       companyId: id.data,
-      email: '',
+      email: company.support_email ?? '',
       ip: req.ip,
       userAgent: String(req.headers['user-agent'] ?? ''),
       kind: 'login_as_start',

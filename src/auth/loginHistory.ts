@@ -33,7 +33,8 @@ export async function recordLoginEvent(
       e.kind,
       e.ip,
       e.userAgent,
-      e.actingSuperAdminId ? JSON.stringify({ actingSuperAdminId: e.actingSuperAdminId }) : null,
+      // "Log in as" acts through the company's support user; the label is what history shows for it.
+      e.actingSuperAdminId ? JSON.stringify({ actingSuperAdminId: e.actingSuperAdminId, label: 'Platform support' }) : null,
     ],
   );
 }
