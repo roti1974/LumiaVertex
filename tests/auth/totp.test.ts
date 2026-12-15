@@ -5,6 +5,8 @@ import { hashPassword } from '../../src/auth/password.js';
 import { CSRF_HEADER, SESSION_COOKIE } from '../../src/auth/sessions.js';
 import {
   enableTotpIfUnchanged,
+  encryptSecret,
+  verifyTotpForUser,
   generateTotpSecret,
   storeNewSecret,
   totpUri,
@@ -261,5 +263,30 @@ describe('super admin', () => {
     expect(r.statusCode).toBe(401);
     expect(r.cookies.length).toBe(0);
     expect((await env.pools.control.query('select totp_enabled from users where id = $1', [sa.id])).rows[0].totp_enabled).toBe(false);
+  });
+});
+
+describe('undecryptable secret', () => {
+  it('is a server error, not a user failure: no failure counted, 500 from verify', async () => {
+    const u = await makeUser();
+    const secret = await enableTotp(u.email);
+    const otherKey = Buffer.alloc(32, 7).toString('base64');
+    await env.pools.control.query('update users set totp_secret = $2 where id = $1', [u.id, encryptSecret(secret, otherKey)]);
+    const errors: unknown[] = [];
+    const orig = console.error;
+    console.error = (...a: unknown[]) => void errors.push(a);
+    try {
+      await expect(verifyTotpForUser(env.pools.control, env.clock, u.id, codeNow(secret), env.cfg.totpEncKey)).rejects.toThrow(
+        /decrypt/i,
+      );
+      const p = (await login(u.email)).json();
+      expect((await post('/auth/verify', { pendingId: p.pendingId, code: codeNow(secret) })).statusCode).toBe(500);
+    } finally {
+      console.error = orig;
+    }
+    expect(errors.length).toBeGreaterThan(0);
+    expect(JSON.stringify(errors)).not.toContain(secret);
+    const row = (await env.pools.control.query('select totp_failures, totp_locked_until from users where id = $1', [u.id])).rows[0];
+    expect(row).toEqual({ totp_failures: 0, totp_locked_until: null });
   });
 });

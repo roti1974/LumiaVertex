@@ -12,6 +12,12 @@ export const TOTP_LOCK_MS = 15 * 60_000;
 
 export { decryptSecret, encryptSecret };
 
+export class TotpDecryptError extends Error {
+  constructor() {
+    super('stored TOTP secret could not be decrypted');
+  }
+}
+
 export const generateTotpSecret = (): string => generateSecret();
 
 export const totpUri = (secret: string, email: string): string =>
@@ -94,12 +100,16 @@ export async function verifyTotpReturningCipher(
   if (!u?.totp_secret) return null;
   if (u.totp_locked_until && new Date(u.totp_locked_until).getTime() > now.getTime()) return null;
 
-  let step: number | null = null;
+  // A secret that cannot be decrypted (wrong or rotated key, corrupt row) is a server fault, not a
+  // wrong code: log it (never the secret) and fail the request rather than counting a user failure.
+  let plain: string;
   try {
-    step = matchTotpStep(decryptSecret(u.totp_secret, keyB64), code, clock);
-  } catch {
-    step = null;
+    plain = decryptSecret(u.totp_secret, keyB64);
+  } catch (err) {
+    console.error(`totp: stored secret for user ${userId} could not be decrypted: ${(err as Error).message}`);
+    throw new TotpDecryptError();
   }
+  const step = matchTotpStep(plain, code, clock);
   if (step !== null) {
     const ok = await db.query(
       `update users set totp_last_step = $2, totp_failures = 0, totp_locked_until = null
