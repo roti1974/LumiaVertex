@@ -123,8 +123,9 @@ Saved per company, never shared across companies:
 
 ## 10. Connecting systems
 
-- v1 connectors: Salesforce (OAuth, read-only scopes) and HubSpot (OAuth or private app token with read scopes).
-- **"Other" systems:** the option is shown on the connections page but greyed out, with the note "Needs super admin approval". A company cannot connect a server address of its own. The super admin approves each new system type before it can be used. This stops anyone pointing the platform at addresses inside the owner's own network.
+- v1 connectors: Salesforce (OAuth, read-only scopes), HubSpot (OAuth or private app token with read scopes), and an **Operations system** card.
+- **Operations system card (v1):** CRM systems cover marketing, sales, quoting and support; shipments, fulfilment, trucking and customs live in the company's operations system. The company admin opens this card and enters its connection (a remote MCP server address or API, with read-only credentials). It stays "Pending approval" until the super admin checks and approves it, then it works like any other connection: tool allowlist, request budget, system profile. Until a company connects one, the operations stage cards in Auto-discovery say "Connect your operations system to investigate this stage" and link to the card.
+- **"Other" systems** (beyond CRM and operations): the option is shown on the connections page but greyed out, with the note "Needs super admin approval". A company cannot connect a server address of its own. The super admin approves each new system type before it can be used. This stops anyone pointing the platform at addresses inside the owner's own network.
 - For each connection the admin sees the list of available tools and marks which are allowed. Tools that look like they write are off by default. Only allowed read tools reach the agent.
 - A connection test and status show on the settings page.
 - **Request budget:** each connection has a limit on requests per minute and per day, kept below the company's own system quota (HubSpot and Salesforce cap daily API calls). Discovery and Play slow down or stop when the budget is used, and the settings page shows the usage, so the company's own staff are never locked out of their system.
@@ -143,7 +144,7 @@ Saved per company, never shared across companies:
 - Starts one agent session for that card. Inputs: the card, the company's system profile, and generic conventions.
 - The agent plans read-only queries, runs them, and writes a draft of the card fields.
 - Every number in the draft references the stored query that produced it. A number must appear in that result, or be computed from stored results by an analysis query (totals, averages, percentages), which is stored too. Unsupported numbers are removed.
-- The user sees live progress, can cancel, and accepts or edits the draft. Each run has a spending cap.
+- The user sees live progress, can cancel, and accepts or edits the draft. Each run counts against the company's token limits (section 17).
 
 ## 13. Chat
 
@@ -157,7 +158,7 @@ Saved per company, never shared across companies:
 - **Run** on a stage: the "stage investigator" skill uses the company's profile and read-only queries to look for bottlenecks, quantifies the impact, and proposes AI use cases.
 - Output goes to a **review inbox** as draft use-case cards with evidence (numbers with their queries), the impact estimate and its assumptions, and a proposed automation or AI solution with its quantified benefit and the effort and cost to build it. Accepting moves the card to the matching topic lane with a "discovered" badge.
 - **Company assumptions:** estimates of savings and cost need inputs only the company knows (for example hourly staff cost, average order value, cost of an error). The company admin enters them on an assumptions page. Every estimate cites the assumptions it used, and a card with a missing assumption says which one is needed instead of guessing.
-- "Run all stages" button, with spending caps per run and per company per month.
+- "Run all stages" button. Spending is limited by the super admin's per-company token limits (section 17); there is no separate cap system.
 
 ## 15. Stored results, masking, analysis and Excel exports
 
@@ -176,7 +177,7 @@ Saved per company, never shared across companies:
 ## 16. Build order
 
 0. Foundations: login, one-time codes, companies and roles, row-level security, history tables, isolation tests.
-1. Board, generic sample cards, Salesforce and HubSpot connections, system profile.
+1. Board, generic sample cards, Salesforce, HubSpot and Operations system connections (with super admin approval), system profile.
 2. Play and Chat, with the analysis tool and Excel export.
 3. Auto-discovery.
 4. Container per session, before the first outside company. Until then only the owner's own company ("VertexLumia") is a tenant.
@@ -201,7 +202,7 @@ The super admin account has its own area, hidden from every company user.
 - An Anthropic API key under the owner's commercial account, plus review of retention and data terms.
 - AWS account details and the AWS region (it matters for client data terms), a domain, and a verified sender address for email. Ask AWS early to move email out of its test mode (it can take days), or one-time codes will reach only a few verified addresses.
 - Client terms and a data-processing agreement, checked by a lawyer. They must disclose the super admin's ability to log in to a company, and the limits of masking free text.
-- Which "other" systems to support after Salesforce and HubSpot.
+- Which operations system to connect first for the VertexLumia company account, and which "other" systems to support later.
 - Confirm retention periods (login history, chats, stored query results).
 - Product name: VertexLumia (chosen). Still needs a domain check and a trademark search before launch.
 
