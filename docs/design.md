@@ -95,7 +95,7 @@ Why: the company no longer hand-builds its roadmap each quarter. It refreshes fr
 - Rate limiting per IP and per account. Temporary lockout after repeated failures, with an email notice to the user.
 - Password reset needs a code sent to the registered email, and the old sessions are ended.
 - Invitation links are single-use and expire.
-- **Super admin login** needs a stronger second factor as well: an authenticator app or a security key, because that account reaches every company. Company admins can turn it on for themselves.
+- **Super admin login** needs a stronger second factor as well: an authenticator app or a security key, because that account reaches every company. Every company user (admins and members) can turn on an authenticator app for themselves; it then replaces the emailed code at their login.
 
 ## 8. Multi-company isolation
 
