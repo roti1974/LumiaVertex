@@ -1,6 +1,6 @@
-# VertexLumia: design (draft for approval)
+# VertexLumia: design
 
-Date: 2026-12-15. Status: written for approval, nothing built yet.
+Date: 2026-12-16. Status: approved by the owner. Nothing built yet; the build plan comes next.
 
 ## Mission and goal
 
@@ -16,8 +16,6 @@ Date: 2026-12-15. Status: written for approval, nothing built yet.
 - a guarantee that no company ever sees or mixes with another company's data.
 
 **Success looks like:** a company admin connects their systems, runs discovery, and within one session has a reviewed list of impact-ranked use cases backed by their own figures, with full history of who did what and when.
-
-(Draft wording, written from what you described. Please correct anything that is off.)
 
 ## 1. Intent and why
 
@@ -97,6 +95,7 @@ Why: the company no longer hand-builds its roadmap each quarter. It refreshes fr
 - Rate limiting per IP and per account. Temporary lockout after repeated failures, with an email notice to the user.
 - Password reset needs a code sent to the registered email, and the old sessions are ended.
 - Invitation links are single-use and expire.
+- **Super admin login** needs a stronger second factor as well: an authenticator app or a security key, because that account reaches every company. Company admins can turn it on for themselves.
 
 ## 8. Multi-company isolation
 
@@ -216,7 +215,6 @@ The super admin account has its own area, hidden from every company user.
 - Login history kept 24 months.
 - Chat threads shared within a company, not private per user.
 - Super admin console uses its own control database and cannot reach company content; "log in as" works through a per-company support user. Super admin can log in to a company with full company-admin rights, time-limited, fully logged and visible to the company (section 17). The owner wants full rights for now, to test and fine-tune with companies; a view-only default can be revisited later.
-- Super admin login uses a stronger second factor than an emailed code (authenticator app or security key), because that account reaches every company. Offered to company admins too. Waiting for your OK.
 - Retention default 30 days. Masking set per field, enforced in the server before fetching; addresses unmasked by default; no code-to-name map kept.
 - "Other" systems greyed out until the super admin approves them.
 - No web access in data sessions.
