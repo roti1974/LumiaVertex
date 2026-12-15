@@ -68,6 +68,7 @@ export async function companyRoutes(
       email,
       role,
       invitedBy: s.actingSuperAdminId ? null : s.userId,
+      actingSuperAdminId: s.actingSuperAdminId,
       baseUrl: config.appBaseUrl,
     });
     await mailer.send({

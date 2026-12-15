@@ -402,12 +402,15 @@ export async function authRoutes(
       'select email, company_id from users where id = $1',
       [req.session.userId],
     );
-    await event(
-      req,
-      'logout',
-      { id: req.session.userId, company_id: u.rows[0]?.company_id ?? null },
-      u.rows[0]?.email ?? '',
-    );
+    const acting = req.session.actingSuperAdminId;
+    await recordLoginEvent(db, {
+      userId: req.session.userId,
+      companyId: u.rows[0]?.company_id ?? null,
+      email: u.rows[0]?.email ?? '',
+      kind: acting ? 'login_as_end' : 'logout',
+      actingSuperAdminId: acting ?? undefined,
+      ...ctx(req),
+    });
     clearSessionCookie(reply);
     return { ok: true };
   });

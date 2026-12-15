@@ -21,6 +21,7 @@ export async function createInvite(
     email: string;
     role: InviteRole;
     invitedBy: string | null;
+    actingSuperAdminId?: string | null;
     baseUrl: string;
   },
 ): Promise<{ link: string; inviteId: string }> {
@@ -35,7 +36,7 @@ export async function createInvite(
   await db.query(
     `insert into audit_events (company_id, actor_user_id, action, detail, created_at)
      values ($1, $2, 'invite_created', $3, $4)`,
-    [p.companyId, p.invitedBy, JSON.stringify({ email, role: p.role, inviteId: r.rows[0]!.id }), now],
+    [p.companyId, p.invitedBy, JSON.stringify({ email, role: p.role, inviteId: r.rows[0]!.id, actingSuperAdminId: p.actingSuperAdminId ?? null }), now],
   );
   return { link: `${p.baseUrl}/invite/${token}`, inviteId: r.rows[0]!.id };
 }

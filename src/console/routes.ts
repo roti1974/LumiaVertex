@@ -47,16 +47,18 @@ const USAGE_SUM = `
   coalesce(sum(u.tokens) filter (where u.day >= date_trunc('week', w.d)::date and u.day <= w.d), 0) as tokens_week,
   coalesce(sum(u.tokens) filter (where u.day >= date_trunc('month', w.d)::date and u.day <= w.d), 0) as tokens_month`;
 
+/** Real super admin session only (not "log in as"); everything else looks like a missing route. */
+export async function realSuperAdminOnly(req: FastifyRequest, reply: FastifyReply) {
+  const s = req.session;
+  if (!s || s.role !== 'super_admin' || s.actingSuperAdminId !== null) {
+    return reply.code(404).send({ error: 'not_found' });
+  }
+}
+
 export async function consoleRoutes(app: FastifyInstance, opts: ConsoleDeps): Promise<void> {
   const { db, clock, mailer, config } = opts;
 
-  /** Real super admin session only (not "log in as"); everything else looks like a missing route. */
-  app.addHook('preHandler', async (req: FastifyRequest, reply: FastifyReply) => {
-    const s = req.session;
-    if (!s || s.role !== 'super_admin' || s.actingSuperAdminId !== null) {
-      return reply.code(404).send({ error: 'not_found' });
-    }
-  });
+  app.addHook('preHandler', realSuperAdminOnly);
 
   const actor = (req: FastifyRequest) => req.session!.userId;
   const audit = (companyId: string | null, req: FastifyRequest, action: string, detail: unknown) =>
@@ -85,7 +87,7 @@ export async function consoleRoutes(app: FastifyInstance, opts: ConsoleDeps): Pr
     const r = await db.query(
       `select c.id, c.name, c.status, c.created_at,
          (select count(*) from users x where x.company_id = c.id and x.status = 'active' and x.role <> 'support') as user_count,
-         (select max(x.last_login_at) from users x where x.company_id = c.id) as last_login_at,
+         (select max(x.last_login_at) from users x where x.company_id = c.id and x.role <> 'support') as last_login_at,
          ${USAGE_SUM}
        from companies c
        cross join (select ($1::timestamptz at time zone 'UTC')::date as d) w
