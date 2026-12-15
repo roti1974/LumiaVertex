@@ -80,7 +80,7 @@ Why: the company no longer hand-builds its roadmap each quarter. It refreshes fr
 ## 6. Architecture
 
 - **Web app and API:** TypeScript on Node, the board UI ported from the existing page. Behind an AWS load balancer with HTTPS.
-- **Database:** Postgres (encrypted, private network) with company ID on every table and row-level security.
+- **Databases:** two Postgres databases (encrypted, private network). The **control database** holds only companies, users, roles, login history, usage counters and limits. The **company data database** holds all company content (cards, chats, results, connector settings), with company ID on every table and row-level security. Company content is also encrypted with a separate key per company.
 - **Agent runner:** a separate module with one job: run one agent session for one company with exactly that company's credentials and tools. Built as one replaceable piece so the container-per-session upgrade is a swap.
 - **Storage:** S3 for session copies, one prefix and one encryption key per company.
 - **Secrets:** AWS Secrets Manager and KMS, with a separate key per company for stored credentials.
@@ -191,7 +191,10 @@ The super admin account has its own area, hidden from every company user.
 
 - **See everything:** a list of all companies and all their users, with status, last login, connected systems and usage. Content (cards, chats) is viewable through "log in as" below.
 - **Log in as a company:** the super admin picks a company and starts a session acting as a company admin of that company. The session is time-limited (60 minutes, my call), shows a clear "acting on behalf of" banner, and ends on logout or timeout. Every action is tagged "by super admin on behalf of" in the history, and each session appears in that company's login history so the company can see it. The super admin never gets a user's password or one-time codes, never sees stored connector secrets in clear, and cannot change or delete the audit records (audit tables are append-only for every application role).
-- **How the console reads:** the lists of companies and users come through a separate, narrow database role that can read metadata only (names, status, last login, usage; never cards, chats or results). Content is reachable only through "log in as", which sets the company like any other user, so row-level security stays unbroken and the isolation tests cover this path too.
+- **Built so it cannot reach company content:** the console connects only to the control database (companies, users, last logins, usage, limits). It has no login to the company data database and no permission to use any company's encryption key. A bug in the console therefore has no company content to leak.
+- **"Log in as" goes through the front door:** each company has a built-in support user, marked "Platform support" and visible to that company's admin. "Log in as" starts an ordinary session as that support user, under the same company setting and isolation as any user, with company-admin rights (the owner wants full rights for now, for testing and fine-tuning). The super admin confirms each "log in as" with their second factor. There is no special read-everything path anywhere.
+- **Release checks (a failure blocks the release):** the console's role has zero permissions on the company data database; it cannot use any company key; a "log in as" session for company A cannot read company B.
+- **Later, if a client demands it:** a separate database per company.
 - **Usage limits per company (settings visible and editable only by the super admin):**
   - tokens: a limit per day, per week and per month;
   - rows: a maximum number of rows returned per query.
@@ -212,7 +215,7 @@ The super admin account has its own area, hidden from every company user.
 
 - Login history kept 24 months.
 - Chat threads shared within a company, not private per user.
-- Super admin can log in to a company with full company-admin rights, time-limited, fully logged and visible to the company (section 17). The owner wants full rights for now, to test and fine-tune with companies; a view-only default can be revisited later.
+- Super admin console uses its own control database and cannot reach company content; "log in as" works through a per-company support user. Super admin can log in to a company with full company-admin rights, time-limited, fully logged and visible to the company (section 17). The owner wants full rights for now, to test and fine-tune with companies; a view-only default can be revisited later.
 - Super admin login uses a stronger second factor than an emailed code (authenticator app or security key), because that account reaches every company. Offered to company admins too. Waiting for your OK.
 - Retention default 30 days. Masking set per field, enforced in the server before fetching; addresses unmasked by default; no code-to-name map kept.
 - "Other" systems greyed out until the super admin approves them.
