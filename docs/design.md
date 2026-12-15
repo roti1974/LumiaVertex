@@ -46,7 +46,7 @@ Why: the company no longer hand-builds its roadmap each quarter. It refreshes fr
 - The SDK saves sessions as files on the machine that runs them. A session can only be resumed where its file exists, unless a session store copies it elsewhere.
 - The agent reads untrusted text (emails, notes, transcripts), so prompt injection is assumed. Access limits must hold even if the AI is fooled.
 - Do not use the name "Claude Code" in the product. Use "Powered by Claude" if Claude is named.
-- The company handles its clients' customer data and sends it to Anthropic's API. Terms and a data-processing agreement for clients are needed (legal check, see section 16).
+- The company handles its clients' customer data and sends it to Anthropic's API. Terms and a data-processing agreement for clients are needed (legal check, see section 17).
 
 ## 5. Approaches considered
 
@@ -133,15 +133,23 @@ Saved per company, never shared across companies:
 - Output goes to a **review inbox** as draft use-case cards with evidence (numbers with their queries), the impact estimate and its assumptions, and a proposed fix. Accepting moves the card to the matching topic lane with a "discovered" badge.
 - "Run all stages" button, with spending caps per run and per company per month.
 
-## 15. Build order
+## 15. Analysis and Excel exports
+
+- Each query result the agent runs is stored per company. The agent never receives a shell or file tools.
+- **Analysis tool (read-only):** lets the agent join and aggregate the stored results of several systems with SQL, so joins across systems are done by code and not by the model. It can only see that company's stored results.
+- **Export tool (run by the server, not the AI):** the agent asks to export a stored result set as a workbook, naming columns and sheets. The server builds the .xlsx from the stored results and saves it under that company's own storage prefix. The file is logged and shown in the card's history.
+- Every figure in an export traces to a stored query, as everywhere else.
+- v1 limit: plain, clean workbooks. No AI-written formulas, charts or custom formatting. Richer output waits for the container-per-session sandbox (section 8).
+
+## 16. Build order
 
 0. Foundations: login, one-time codes, companies and roles, row-level security, history tables, isolation tests.
 1. Board, generic sample cards, Salesforce and HubSpot connections, system profile.
-2. Play and Chat.
+2. Play and Chat, with the analysis tool and Excel export.
 3. Auto-discovery.
 4. Container per session, before the first outside company. Until then only the owner's own company is a tenant.
 
-## 16. Needed from the owner
+## 17. Needed from the owner
 
 - An Anthropic API key under the owner's commercial account, plus review of retention and data terms.
 - AWS account details, a domain, and a verified sender address for email.
@@ -150,7 +158,7 @@ Saved per company, never shared across companies:
 - Confirm retention periods (login history, chats, stored query results).
 - The product name.
 
-## 17. My calls to check
+## 18. My calls to check
 
 - Login history kept 24 months.
 - Chat threads shared within a company, not private per user.
@@ -159,3 +167,4 @@ Saved per company, never shared across companies:
 - Numbers without a source query are removed from drafts.
 - System profile stores aggregates and masked samples only.
 - TypeScript, Postgres and Fargate or EC2.
+- Excel export is built by the server from stored results, not by the AI. Plain workbooks in v1.
