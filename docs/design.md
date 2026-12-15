@@ -10,7 +10,7 @@ Date: 2026-12-15. Status: written for approval, nothing built yet.
 
 - an AI that investigates every stage of its supply chain, from marketing and sales through quoting, shipping, tracking, fulfilment, trucking and customs, and surfaces bottlenecks and use cases with their impact;
 - concrete automation and AI solutions offered for each finding, each quantified (expected savings, time or revenue effect, effort and cost, with its assumptions), so the company can rank and decide;
-- **future phase:** automatically creating those solutions, with an "AI twin" doing the building. Not in v1 (see section 3);
+- **future phase:** automatically creating those solutions in an "AI twin": a separate copy that mimics the company's current environment, where a solution can be built, tested and visualised without touching production. Not in v1 (see section 3);
 - a roadmap board where every card can be filled in from the company's data (Play) and worked through with a guiding assistant (Chat);
 - numbers the company can trust, because each one traces to a stored query;
 - a guarantee that no company ever sees or mixes with another company's data.
@@ -48,7 +48,7 @@ Why: the company no longer hand-builds its roadmap each quarter. It refreshes fr
 **Non-goals (v1)**
 - Billing and payments (usage is metered, not charged).
 - Writing to a company's systems. Everything is read-only.
-- Automatically building or deploying solutions with an AI twin. v1 recommends and quantifies only. This is a future phase and needs its own security design, because it would change the read-only rule above.
+- The AI twin (building and testing solutions in a mimic of the company's environment). v1 recommends and quantifies only. Future phase. The twin never changes production, so the read-only rule above still holds; it will need its own design for what data it copies and how it stays isolated per company.
 - Single sign-on, mobile apps, scheduled weekly discovery runs.
 - Anthropic's Managed Agents (beta; the Agent SDK was chosen).
 
@@ -166,7 +166,7 @@ Saved per company, never shared across companies:
 2. Play and Chat, with the analysis tool and Excel export.
 3. Auto-discovery.
 4. Container per session, before the first outside company. Until then only the owner's own company is a tenant.
-5. Future: the AI twin that builds the approved solutions automatically. Needs its own design (permissions, human approval, rollback) before any start.
+5. Future: the AI twin. A sandbox copy that mimics the company's environment, in which approved solutions are built, tested and visualised. It never writes to production. Needs its own design before any start: which data it copies (masked or synthetic), per-company isolation, and how a tested solution is handed over for the company to deploy itself.
 
 ## 17. Needed from the owner
 
