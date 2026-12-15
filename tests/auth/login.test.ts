@@ -205,10 +205,10 @@ describe('login flow', () => {
     expect((await verify(randomUUID(), '123456', ip)).statusCode).toBe(429);
   });
 
-  it("super admin gets {step:'totp'}; an emailed code is never accepted for the super admin", async () => {
+  it("super admin without TOTP gets {step:'totp_setup'}; an emailed code is never accepted for the super admin", async () => {
     const sa = await makeUser({ role: 'super_admin' });
     const r = await login(sa.email, PW);
-    expect(r.json().step).toBe('totp');
+    expect(r.json().step).toBe('totp_setup');
     expect(env.mailer.sent.filter((m) => m.to === sa.email)).toHaveLength(0);
     // even a valid emailed-style code planted in the DB is rejected
     const { issueEmailCode } = await import('../../src/auth/emailCode.js');

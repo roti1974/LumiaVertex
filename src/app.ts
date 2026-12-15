@@ -16,6 +16,11 @@ export interface AppDeps {
 export function buildApp(deps: AppDeps): FastifyInstance {
   const app = Fastify();
   app.register(sessionPlugin, { db: deps.pools.control, clock: deps.clock });
-  app.register(authRoutes, { db: deps.pools.control, clock: deps.clock, mailer: deps.mailer });
+  app.register(authRoutes, {
+    db: deps.pools.control,
+    clock: deps.clock,
+    mailer: deps.mailer,
+    totpKey: deps.config.totpEncKey,
+  });
   return app;
 }

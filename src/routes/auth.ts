@@ -17,7 +17,7 @@ import {
   revokeSession,
   setSessionCookie,
 } from '../auth/sessions.js';
-import { verifyTotpForUser } from '../auth/totp.js';
+import { storeNewSecret, totpUri, verifyTotpForUser } from '../auth/totp.js';
 import type { Clock } from '../clock.js';
 import type { Pool } from '../db/pools.js';
 import type { Mailer } from '../mail/mailer.js';
@@ -33,6 +33,12 @@ const verifyBody = z.object({
   pendingId: z.string().min(1).max(200),
   code: z.string().regex(/^\d{6}$/),
 });
+
+const confirmBody = z.object({
+  pendingId: z.string().min(1).max(200).optional(),
+  code: z.string().regex(/^\d{6}$/),
+});
+const setupBody = z.object({ pendingId: z.string().min(1).max(200).optional() }).default({});
 
 const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
 
@@ -51,9 +57,9 @@ type UserRow = {
 
 export async function authRoutes(
   app: FastifyInstance,
-  opts: { db: Pool; clock: Clock; mailer: Mailer },
+  opts: { db: Pool; clock: Clock; mailer: Mailer; totpKey: string },
 ): Promise<void> {
-  const { db, clock, mailer } = opts;
+  const { db, clock, mailer, totpKey } = opts;
   const limiter = createIpLimiter(clock, 20, 60_000);
 
   const ctx = (req: FastifyRequest) => ({ ip: req.ip, userAgent: String(req.headers['user-agent'] ?? '') });
@@ -66,12 +72,15 @@ export async function authRoutes(
 
   app.addHook('onRequest', async (req, reply) => {
     const route = req.routeOptions.url;
-    if (req.method === 'POST' && (route === '/auth/login' || route === '/auth/verify')) {
+    if (req.method === 'POST' && (route === '/auth/login' ||
+        route === '/auth/verify' ||
+        route === '/auth/totp/setup' ||
+        route === '/auth/totp/confirm')) {
       if (!limiter.hit(`${route}|${req.ip}`)) return reply.code(429).send({ error: 'rate_limited' });
     }
   });
 
-  async function createPending(userId: string | null, step: 'code' | 'totp'): Promise<string> {
+  async function createPending(userId: string | null, step: 'code' | 'totp' | 'totp_setup'): Promise<string> {
     const id = randomBytes(32).toString('base64url');
     const now = clock.now();
     await db.query(
@@ -110,6 +119,26 @@ export async function authRoutes(
     }
   }
 
+  /**
+   * Atomically spends one attempt on a live pending login of one of the given steps (so concurrent
+   * guesses cannot exceed the cap). Returns null when missing, expired, used, wrong step or exhausted.
+   */
+  async function reservePending(
+    tokenHash: string,
+    now: Date,
+    steps: string[],
+  ): Promise<{ id: string; userId: string; step: 'code' | 'totp' | 'totp_setup' } | null> {
+    const r = await db.query<{ id: string; user_id: string; step: 'code' | 'totp' | 'totp_setup' }>(
+      `update pending_logins set attempts = attempts + 1
+       where token_hash = $1 and used_at is null and expires_at > $2 and attempts < $3
+         and user_id is not null and step = any($4)
+       returning id, user_id, step`,
+      [tokenHash, now, MAX_PENDING_ATTEMPTS, steps],
+    );
+    const row = r.rows[0];
+    return row ? { id: row.id, userId: row.user_id, step: row.step } : null;
+  }
+
   app.post('/auth/login', async (req, reply) => {
     const parsed = loginBody.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_request' });
@@ -141,7 +170,11 @@ export async function authRoutes(
     await db.query('update users set failed_attempts = 0, failed_window_start = null where id = $1', [u!.id]);
     await event(req, 'password_ok', u!, u!.email);
 
-    if (u!.role === 'super_admin' || u!.totp_enabled) {
+    if (u!.role === 'super_admin' && !u!.totp_enabled) {
+      // Restricted state: the pending only works with /auth/totp/setup and /auth/totp/confirm.
+      return { step: 'totp_setup', pendingId: await createPending(u!.id, 'totp_setup') };
+    }
+    if (u!.totp_enabled) {
       return { step: 'totp', pendingId: await createPending(u!.id, 'totp') };
     }
     const issued = await issueEmailCode(db, clock, u!.id, 'login');
@@ -162,29 +195,23 @@ export async function authRoutes(
     const now = clock.now();
     const tokenHash = hashToken(parsed.data.pendingId);
 
-    const p = await db.query<{ id: string; user_id: string | null; step: 'code' | 'totp'; attempts: number }>(
-      `select id, user_id, step, attempts from pending_logins
-       where token_hash = $1 and used_at is null and expires_at > $2`,
-      [tokenHash, now],
-    );
-    const pending = p.rows[0];
-    if (!pending || !pending.user_id || pending.attempts >= MAX_PENDING_ATTEMPTS) return fail();
+    const pending = await reservePending(tokenHash, now, ['code', 'totp']);
+    if (!pending) return fail();
 
     const ur = await db.query<UserRow>(
       `select u.id, u.company_id, u.email, u.role, u.status, u.password_hash, u.totp_enabled,
               u.failed_attempts, u.locked_until, c.status as company_status
        from users u left join companies c on c.id = u.company_id where u.id = $1`,
-      [pending.user_id],
+      [pending.userId],
     );
     const u = ur.rows[0];
     if (!u || u.status !== 'active' || u.company_status === 'suspended') return fail();
 
     const ok =
       pending.step === 'totp'
-        ? await verifyTotpForUser(db, clock, u.id, parsed.data.code)
+        ? await verifyTotpForUser(db, clock, u.id, parsed.data.code, totpKey)
         : (await verifyEmailCode(db, clock, u.id, 'login', parsed.data.code)) === 'ok';
     if (!ok) {
-      await db.query('update pending_logins set attempts = attempts + 1 where id = $1', [pending.id]);
       await event(req, 'code_fail', u, u.email);
       return fail();
     }
@@ -194,6 +221,89 @@ export async function authRoutes(
       [pending.id, now],
     );
     if (!claimed.rowCount) return fail();
+
+    const { token, session } = await createSession(db, clock, { userId: u.id });
+    await db.query('update users set last_login_at = $2 where id = $1', [u.id, now]);
+    await event(req, 'code_ok', u, u.email);
+    setSessionCookie(reply, token);
+    return { csrfToken: session.csrfToken };
+  });
+
+  const userForTotp = async (userId: string) =>
+    (
+      await db.query<UserRow>(
+        `select u.id, u.company_id, u.email, u.role, u.status, u.password_hash, u.totp_enabled,
+                u.failed_attempts, u.locked_until, c.status as company_status
+         from users u left join companies c on c.id = u.company_id where u.id = $1`,
+        [userId],
+      )
+    ).rows[0];
+
+  app.post('/auth/totp/setup', async (req, reply) => {
+    const parsed = setupBody.safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: 'invalid_request' });
+    let userId: string;
+    if (req.session) {
+      if (req.session.actingSuperAdminId) return reply.code(403).send({ error: 'forbidden' });
+      userId = req.session.userId;
+    } else if (parsed.data.pendingId) {
+      const p = await db.query<{ user_id: string }>(
+        `select user_id from pending_logins
+         where token_hash = $1 and step = 'totp_setup' and used_at is null and expires_at > $2
+           and attempts < $3 and user_id is not null`,
+        [hashToken(parsed.data.pendingId), clock.now(), MAX_PENDING_ATTEMPTS],
+      );
+      if (!p.rows[0]) return reply.code(401).send({ error: 'unauthenticated' });
+      userId = p.rows[0].user_id;
+    } else {
+      return reply.code(401).send({ error: 'unauthenticated' });
+    }
+    const u = await userForTotp(userId);
+    if (!u || u.status !== 'active' || u.company_status === 'suspended') {
+      return reply.code(401).send({ error: 'unauthenticated' });
+    }
+    if (u.totp_enabled) return reply.code(409).send({ error: 'totp_already_enabled' });
+    const secret = await storeNewSecret(db, u.id, totpKey);
+    return { uri: totpUri(secret, u.email) };
+  });
+
+  app.post('/auth/totp/confirm', async (req, reply) => {
+    const parsed = confirmBody.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'invalid_request' });
+    const fail = () => reply.code(401).send({ error: 'invalid_credentials' });
+    const now = clock.now();
+
+    let userId: string;
+    let pendingRowId: string | null = null;
+    if (req.session) {
+      if (req.session.actingSuperAdminId) return reply.code(403).send({ error: 'forbidden' });
+      userId = req.session.userId;
+    } else if (parsed.data.pendingId) {
+      const pending = await reservePending(hashToken(parsed.data.pendingId), now, ['totp_setup']);
+      if (!pending) return fail();
+      userId = pending.userId;
+      pendingRowId = pending.id;
+    } else {
+      return reply.code(401).send({ error: 'unauthenticated' });
+    }
+
+    const u = await userForTotp(userId);
+    if (!u || u.status !== 'active' || u.company_status === 'suspended') return fail();
+    if (u.totp_enabled) return reply.code(409).send({ error: 'totp_already_enabled' });
+    if (!(await verifyTotpForUser(db, clock, u.id, parsed.data.code, totpKey))) {
+      await event(req, 'code_fail', u, u.email);
+      return fail();
+    }
+
+    if (pendingRowId) {
+      const claimed = await db.query(
+        'update pending_logins set used_at = $2 where id = $1 and used_at is null returning id',
+        [pendingRowId, now],
+      );
+      if (!claimed.rowCount) return fail();
+    }
+    await db.query('update users set totp_enabled = true where id = $1', [u.id]);
+    if (!pendingRowId) return { ok: true };
 
     const { token, session } = await createSession(db, clock, { userId: u.id });
     await db.query('update users set last_login_at = $2 where id = $1', [u.id, now]);

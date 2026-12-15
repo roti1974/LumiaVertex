@@ -10,6 +10,11 @@ const schema = z.object({
   APP_DATA_PASSWORD: z.string().default('app_data_dev'),
   APP_CONTROL_PASSWORD: z.string().default('app_control_dev'),
   CONSOLE_ROLE_PASSWORD: z.string().default('console_role_dev'),
+  // 32 bytes, base64. The default is for dev and tests only; set a real key everywhere else.
+  TOTP_ENC_KEY: z
+    .string()
+    .default('ZGV2LW9ubHktdG90cC1lbmMta2V5LTMyLWJ5dGVzISE=')
+    .refine((v) => Buffer.from(v, 'base64').length === 32, 'TOTP_ENC_KEY must be 32 bytes, base64'),
 });
 
 export interface Config {
@@ -22,6 +27,7 @@ export interface Config {
   appDataPassword: string;
   appControlPassword: string;
   consoleRolePassword: string;
+  totpEncKey: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -36,6 +42,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     appDataPassword: e.APP_DATA_PASSWORD,
     appControlPassword: e.APP_CONTROL_PASSWORD,
     consoleRolePassword: e.CONSOLE_ROLE_PASSWORD,
+    totpEncKey: e.TOTP_ENC_KEY,
   };
 }
 
