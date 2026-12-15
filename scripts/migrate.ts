@@ -2,7 +2,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
-import { adminUrl, loadConfig, type Config } from '../src/config.js';
+import { adminUrl, assertAdminCredentials, loadConfig, type Config } from '../src/config.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -10,11 +10,22 @@ export type MigrationDir = 'control' | 'data';
 
 type RolePasswords = Pick<Config, 'appDataPassword' | 'appControlPassword' | 'consoleRolePassword'>;
 
+export interface RoleOptions {
+  /**
+   * Also set the password of roles that already exist. Off by default so a migration run never
+   * silently resets production role passwords; set MIGRATE_SET_ROLE_PASSWORDS=1 to rotate them.
+   */
+  setExistingPasswords?: boolean;
+}
+
+type RoleClient = Pick<pg.PoolClient, 'query'>;
+
 /**
- * Roles are cluster-wide, so they are created idempotently here (with the
- * password from config) before any migration that grants to them runs.
+ * Roles are cluster-wide, so they are created idempotently here (with the password from config)
+ * before any migration that grants to them runs. An existing role keeps its password unless
+ * `setExistingPasswords` is set; its attributes (login, nosuperuser, nobypassrls) are always enforced.
  */
-export async function ensureRoles(client: pg.PoolClient, pw: RolePasswords): Promise<void> {
+export async function ensureRoles(client: RoleClient, pw: RolePasswords, opts: RoleOptions = {}): Promise<void> {
   const roles: Array<[string, string]> = [
     ['app_data', pw.appDataPassword],
     ['app_control', pw.appControlPassword],
@@ -28,8 +39,15 @@ export async function ensureRoles(client: pg.PoolClient, pw: RolePasswords): Pro
     for (let attempt = 0; ; attempt++) {
       try {
         const exists = await client.query('select 1 from pg_roles where rolname = $1', [name]);
-        const verb = exists.rowCount ? 'alter' : 'create';
-        await client.query(`${verb} role ${name} login nosuperuser nobypassrls password ${literal}`);
+        const attrs = `login nosuperuser nobypassrls`;
+        if (!exists.rowCount) {
+          if (!password) throw new Error(`no password configured for new role ${name}`);
+          await client.query(`create role ${name} ${attrs} password ${literal}`);
+        } else if (opts.setExistingPasswords) {
+          await client.query(`alter role ${name} ${attrs} password ${literal}`);
+        } else {
+          await client.query(`alter role ${name} ${attrs}`);
+        }
         break;
       } catch (err) {
         const code = (err as { code?: string }).code;
@@ -51,10 +69,11 @@ export async function migrate(
   pool: pg.Pool,
   dir: MigrationDir,
   passwords: RolePasswords = loadConfig(),
+  roleOpts: RoleOptions = {},
 ): Promise<void> {
   const client = await pool.connect();
   try {
-    await ensureRoles(client, passwords);
+    await ensureRoles(client, passwords, roleOpts);
     await client.query(
       `create table if not exists schema_migrations (
          name text primary key,
@@ -84,13 +103,15 @@ export async function migrate(
 
 async function main(): Promise<void> {
   const cfg = loadConfig();
+  assertAdminCredentials(cfg);
+  const setExistingPasswords = process.env.MIGRATE_SET_ROLE_PASSWORDS === '1';
   for (const [dir, db] of [
     ['control', cfg.controlDb],
     ['data', cfg.dataDb],
   ] as const) {
     const pool = new pg.Pool({ connectionString: adminUrl(cfg, db) });
     try {
-      await migrate(pool, dir, cfg);
+      await migrate(pool, dir, cfg, { setExistingPasswords });
       console.log(`migrated ${dir} (${db})`);
     } finally {
       await pool.end();

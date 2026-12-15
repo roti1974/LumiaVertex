@@ -25,6 +25,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
+      APP_ENV: test
       PG_HOST: localhost
       PG_PORT: '5432'
       PG_ADMIN_USER: vl_admin
