@@ -4,11 +4,13 @@ Date: 2026-12-15. Status: written for approval, nothing built yet.
 
 ## Mission and goal
 
-**Mission.** Help supply-chain companies find where AI automation will pay off, using their own live data, and turn each finding into a clear, evidence-backed roadmap card.
+**Mission.** Help supply-chain companies find where AI and automation will pay off, using their own live data, propose the solutions, quantify them, and turn each into a clear, evidence-backed roadmap card. In a later phase, build the solutions too.
 
 **Goal.** One secure web app where each company connects its own systems (for example HubSpot, Salesforce, others) and gets, for its own business only:
 
-- an AI that investigates every stage of its supply chain, from marketing and sales through quoting, shipping, tracking, fulfilment, trucking and customs, and surfaces bottlenecks and AI use cases with their impact;
+- an AI that investigates every stage of its supply chain, from marketing and sales through quoting, shipping, tracking, fulfilment, trucking and customs, and surfaces bottlenecks and use cases with their impact;
+- concrete automation and AI solutions offered for each finding, each quantified (expected savings, time or revenue effect, effort and cost, with its assumptions), so the company can rank and decide;
+- **future phase:** automatically creating those solutions, with an "AI twin" doing the building. Not in v1 (see section 3);
 - a roadmap board where every card can be filled in from the company's data (Play) and worked through with a guiding assistant (Chat);
 - numbers the company can trust, because each one traces to a stored query;
 - a guarantee that no company ever sees or mixes with another company's data.
@@ -46,6 +48,7 @@ Why: the company no longer hand-builds its roadmap each quarter. It refreshes fr
 **Non-goals (v1)**
 - Billing and payments (usage is metered, not charged).
 - Writing to a company's systems. Everything is read-only.
+- Automatically building or deploying solutions with an AI twin. v1 recommends and quantifies only. This is a future phase and needs its own security design, because it would change the read-only rule above.
 - Single sign-on, mobile apps, scheduled weekly discovery runs.
 - Anthropic's Managed Agents (beta; the Agent SDK was chosen).
 
@@ -145,7 +148,7 @@ Saved per company, never shared across companies:
 
 - One card per supply-chain stage and sub-stage. Default list: Marketing, Sales, Quote, Pre-shipping, Support and tracking, Fulfilment, Trucking, Customs release, and others. Editable per company.
 - **Run** on a stage: the "stage investigator" skill uses the company's profile and read-only queries to look for bottlenecks, quantifies the impact, and proposes AI use cases.
-- Output goes to a **review inbox** as draft use-case cards with evidence (numbers with their queries), the impact estimate and its assumptions, and a proposed fix. Accepting moves the card to the matching topic lane with a "discovered" badge.
+- Output goes to a **review inbox** as draft use-case cards with evidence (numbers with their queries), the impact estimate and its assumptions, and a proposed automation or AI solution with its quantified benefit and the effort and cost to build it. Accepting moves the card to the matching topic lane with a "discovered" badge.
 - "Run all stages" button, with spending caps per run and per company per month.
 
 ## 15. Analysis and Excel exports
@@ -163,6 +166,7 @@ Saved per company, never shared across companies:
 2. Play and Chat, with the analysis tool and Excel export.
 3. Auto-discovery.
 4. Container per session, before the first outside company. Until then only the owner's own company is a tenant.
+5. Future: the AI twin that builds the approved solutions automatically. Needs its own design (permissions, human approval, rollback) before any start.
 
 ## 17. Needed from the owner
 
