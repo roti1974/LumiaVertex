@@ -2,6 +2,10 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { adminUrl } from '../../src/config.js';
+import { createCompany } from '../../src/companies.js';
+import { storeNewSecret } from '../../src/auth/totp.js';
+import { createSession } from '../../src/auth/sessions.js';
+import { generateSync } from 'otplib';
 import { hashPassword } from '../../src/auth/password.js';
 import { CSRF_HEADER, SESSION_COOKIE } from '../../src/auth/sessions.js';
 import { makeTestEnv, type TestEnv } from '../helpers/testApp.js';
@@ -67,9 +71,8 @@ let globexId: string;
 beforeAll(async () => {
   env = await makeTestEnv();
   await env.app.ready();
-  const q = env.pools.control.query.bind(env.pools.control);
-  acmeId = (await q("insert into companies (name) values ('Acme') returning id")).rows[0].id;
-  globexId = (await q("insert into companies (name) values ('Globex') returning id")).rows[0].id;
+  acmeId = (await createCompany(env.pools.control, env.clock, { name: 'Acme' })).companyId;
+  globexId = (await createCompany(env.pools.control, env.clock, { name: 'Globex' })).companyId;
   actors.aAdmin = await seedAndLogin(acmeId, 'company_admin', 'acme.test');
   actors.aMember = await seedAndLogin(acmeId, 'member', 'acme.test');
   actors.bAdmin = await seedAndLogin(globexId, 'company_admin', 'globex.test');
@@ -123,7 +126,11 @@ describe('company users', () => {
     const r = await call(actors.aAdmin, 'GET', '/company/users');
     expect(r.statusCode).toBe(200);
     const ids = r.json().users.map((u: { id: string }) => u.id).sort();
-    expect(ids).toEqual([actors.aAdmin.id, actors.aMember.id].sort());
+    // Acme's admin, member and its platform-support user (created with the company); nobody else.
+    expect(ids).toContain(actors.aAdmin.id);
+    expect(ids).toContain(actors.aMember.id);
+    const owners = await env.pools.control.query('select distinct company_id from users where id = any($1)', [ids]);
+    expect(owners.rows.map((o) => o.company_id)).toEqual([acmeId]);
     expect(r.body).not.toContain('globex.test');
     expect(r.body).not.toContain(actors.bAdmin.id);
     const rb = await call(actors.bAdmin, 'GET', '/company/users');
@@ -171,6 +178,98 @@ describe('login history', () => {
   });
 });
 
+describe('invitations', () => {
+  const countInvites = async (email: string, companyId: string) =>
+    (await env.pools.control.query('select count(*)::int n from invitations where lower(email) = $1 and company_id = $2', [email, companyId])).rows[0].n as number;
+
+  it("an admin's invite lands in their own company only", async () => {
+    const email = `new-${randomUUID().slice(0, 8)}@acme.test`;
+    const r = await call(actors.aAdmin, 'POST', '/company/users/invite', { email, role: 'member' });
+    expect(r.statusCode).toBe(201);
+    expect(await countInvites(email, acmeId)).toBe(1);
+    expect(await countInvites(email, globexId)).toBe(0);
+    for (const path of ['/company/users', '/company/login-history']) {
+      expect((await call(actors.bAdmin, 'GET', path)).body).not.toContain(email);
+    }
+  });
+
+  it('a body carrying another company id is ignored', async () => {
+    const email = `smuggle-${randomUUID().slice(0, 8)}@acme.test`;
+    const r = await call(actors.aAdmin, 'POST', '/company/users/invite', {
+      email,
+      role: 'member',
+      company_id: globexId,
+      companyId: globexId,
+    });
+    expect(r.statusCode).toBe(201);
+    expect(await countInvites(email, acmeId)).toBe(1);
+    expect(await countInvites(email, globexId)).toBe(0);
+    expect((await call(actors.bAdmin, 'GET', '/company/users')).body).not.toContain(email);
+  });
+
+  it('a member cannot invite', async () => {
+    const email = `member-try-${randomUUID().slice(0, 8)}@acme.test`;
+    const r = await call(actors.aMember, 'POST', '/company/users/invite', { email, role: 'member' });
+    expect(r.statusCode).toBe(403);
+    expect(await countInvites(email, acmeId)).toBe(0);
+  });
+});
+
+describe('acting (log in as) session', () => {
+  it('sees only the acted-on company, cannot chain, and is logged in that company only', async () => {
+    const c = env.pools.control;
+    const saId = (
+      await c.query("insert into users (company_id, email, role, password_hash) values (null, $1, 'super_admin', $2) returning id", [
+        `sa-${randomUUID().slice(0, 8)}@platform.test`,
+        await hashPassword(PW),
+      ])
+    ).rows[0].id as string;
+    const secret = (await storeNewSecret(c, saId, env.cfg.totpEncKey))!;
+    await c.query('update users set totp_enabled = true where id = $1', [saId]);
+    const sess = await createSession(c, env.clock, { userId: saId });
+    const sa = { cookies: { [SESSION_COOKIE]: sess.token }, headers: { [CSRF_HEADER]: sess.session.csrfToken } };
+    env.clock.advance(31_000);
+    const totp = generateSync({ secret, epoch: Math.floor(env.clock.now().getTime() / 1000) });
+    const r = await env.app.inject({ method: 'POST', url: `/console/companies/${acmeId}/login-as`, payload: { totp }, ...sa });
+    expect(r.statusCode).toBe(200);
+    const acting: Actor = {
+      id: '',
+      email: '',
+      companyId: acmeId,
+      role: 'acting',
+      cookies: { [SESSION_COOKIE]: r.cookies.find((x) => x.name === SESSION_COOKIE)!.value },
+      headers: { [CSRF_HEADER]: r.json().csrfToken as string },
+    };
+
+    const cards = await call(acting, 'GET', '/cards');
+    expect(cards.statusCode).toBe(200);
+    expect(titles(cards)).toContain('acme-card-1');
+    expect(cards.body).not.toContain('globex');
+    const users = await call(acting, 'GET', '/company/users');
+    expect(users.statusCode).toBe(200);
+    expect(users.body).not.toContain('globex.test');
+    expect(users.body).not.toContain(actors.bAdmin.id);
+    const hist = await call(acting, 'GET', '/company/login-history');
+    expect(hist.statusCode).toBe(200);
+    expect(hist.body).not.toContain('globex.test');
+    expect(hist.body).not.toContain(actors.bAdmin.id);
+
+    // cannot start another log in as, for either company
+    for (const id of [globexId, acmeId]) {
+      const t = generateSync({ secret, epoch: Math.floor(env.clock.now().getTime() / 1000) + 30 });
+      expect((await call(acting, 'POST', `/console/companies/${id}/login-as`, { totp: t })).statusCode).toBe(404);
+    }
+
+    const ev = async (companyId: string) =>
+      (await c.query("select count(*)::int n from login_events where company_id = $1 and outcome = 'login_as_start'", [companyId])).rows[0].n as number;
+    expect(await ev(acmeId)).toBe(1);
+    expect(await ev(globexId)).toBe(0);
+    expect(hist.json().events.some((e: { outcome: string }) => e.outcome === 'login_as_start')).toBe(true);
+    const hb = await call(actors.bAdmin, 'GET', '/company/login-history');
+    expect(hb.json().events.some((e: { outcome: string }) => e.outcome === 'login_as_start')).toBe(false);
+  });
+});
+
 describe('console', () => {
   // Route URLs are built before companies exist; the placeholder is swapped at call time.
   // Route URLs are built before companies exist; __GLOBEX__ is swapped at call time.
@@ -203,10 +302,12 @@ describe('console', () => {
   });
 
   it('login-as against another company is not possible for a company admin', async () => {
+    const count = async () =>
+      (await env.pools.control.query('select count(*)::int as n from sessions where login_as_by is not null')).rows[0].n as number;
+    const before = await count();
     const r = await call(actors.aAdmin, 'POST', `/console/companies/${globexId}/login-as`, {});
     expect(r.statusCode).toBe(404);
-    const n = await env.pools.control.query("select count(*)::int as n from sessions where login_as_by is not null");
-    expect(n.rows[0].n).toBe(0);
+    expect(await count()).toBe(before);
   });
 });
 
