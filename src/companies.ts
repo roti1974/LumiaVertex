@@ -21,6 +21,11 @@ export async function createCompany(
        values ($1, $2, 'support', null, $3) returning id`,
       [companyId, `support+${companyId}@vertexlumia.invalid`, now],
     );
+    await client.query(
+      `insert into usage_limits (company_id, tokens_per_day, tokens_per_week, tokens_per_month, max_rows_per_query)
+       select $1, tokens_per_day, tokens_per_week, tokens_per_month, max_rows_per_query from default_limits`,
+      [companyId],
+    );
     await client.query('commit');
     return { companyId, supportUserId: u.rows[0]!.id };
   } catch (err) {

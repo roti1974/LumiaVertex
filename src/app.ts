@@ -5,6 +5,7 @@ import type { Pools } from './db/pools.js';
 import type { Mailer } from './mail/mailer.js';
 import { sessionPlugin } from './auth/sessions.js';
 import { authRoutes } from './routes/auth.js';
+import { consoleRoutes } from './console/routes.js';
 import { companyRoutes } from './routes/company.js';
 import { inviteRoutes } from './routes/invites.js';
 
@@ -27,6 +28,12 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   app.register(inviteRoutes, { db: deps.pools.control, clock: deps.clock, config: deps.config });
   app.register(companyRoutes, {
     db: deps.pools.control,
+    clock: deps.clock,
+    mailer: deps.mailer,
+    config: deps.config,
+  });
+  app.register(consoleRoutes, {
+    db: deps.pools.consoleControl,
     clock: deps.clock,
     mailer: deps.mailer,
     config: deps.config,

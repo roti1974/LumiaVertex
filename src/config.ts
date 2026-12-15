@@ -17,6 +17,11 @@ const schema = z.object({
     .string()
     .default('ZGV2LW9ubHktdG90cC1lbmMta2V5LTMyLWJ5dGVzISE=')
     .refine((v) => Buffer.from(v, 'base64').length === 32, 'TOTP_ENC_KEY must be 32 bytes, base64'),
+  // AES-256-GCM key for the platform AI API key. Dev/test default only.
+  SETTINGS_ENC_KEY: z
+    .string()
+    .default('ZGV2LW9ubHktc2V0dGluZ3Mta2V5LTMyLWJ5dGVzISE=')
+    .refine((v) => Buffer.from(v, 'base64').length === 32, 'SETTINGS_ENC_KEY must be 32 bytes, base64'),
 });
 
 export interface Config {
@@ -30,6 +35,7 @@ export interface Config {
   appControlPassword: string;
   consoleRolePassword: string;
   totpEncKey: string;
+  settingsEncKey: string;
   appBaseUrl: string;
   superAdminEmail: string | undefined;
 }
@@ -47,6 +53,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     appControlPassword: e.APP_CONTROL_PASSWORD,
     consoleRolePassword: e.CONSOLE_ROLE_PASSWORD,
     totpEncKey: e.TOTP_ENC_KEY,
+    settingsEncKey: e.SETTINGS_ENC_KEY,
     appBaseUrl: e.APP_BASE_URL.replace(/\/+$/, ''),
     superAdminEmail: e.SUPER_ADMIN_EMAIL?.trim() || undefined,
   };
