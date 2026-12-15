@@ -177,6 +177,14 @@ export async function consoleRoutes(app: FastifyInstance, opts: ConsoleDeps): Pr
     return { ok: true };
   });
 
+  app.post('/console/companies/:id/unsuspend', async (req, reply) => {
+    const id = await companyIdParam(req, reply);
+    if (!id) return;
+    await db.query("update companies set status = 'active' where id = $1", [id]);
+    await audit(id, req, 'company_unsuspended', {});
+    return { ok: true };
+  });
+
   app.get('/console/companies/:id/limits', async (req, reply) => {
     const id = await companyIdParam(req, reply);
     if (!id) return;

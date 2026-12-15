@@ -62,6 +62,8 @@ describe('access', () => {
       ['GET', `/console/companies/${A.companyId}/users`],
       ['POST', '/console/companies'],
       ['POST', `/console/companies/${A.companyId}/suspend`],
+      ['POST', `/console/companies/${A.companyId}/unsuspend`],
+      ['POST', `/console/users/${A.adminId}/reset-totp`],
       ['GET', `/console/companies/${A.companyId}/limits`],
       ['PUT', `/console/companies/${A.companyId}/limits`],
       ['GET', '/console/default-limits'],
@@ -155,6 +157,19 @@ describe('companies', () => {
     const audit = await db().query("select actor_user_id from audit_events where action = 'company_suspended' and company_id = $1", [C.companyId]);
     expect(audit.rows[0].actor_user_id).toBe(saId);
     expect((await call('POST', `/console/companies/${randomUUID()}/suspend`)).statusCode).toBe(404);
+  });
+
+  it('unsuspends a company: its users can sign in again (new sessions work) and an audit row is written', async () => {
+    const C = await mkCompany('Pausedco');
+    expect((await call('POST', `/console/companies/${C.companyId}/suspend`)).statusCode).toBe(200);
+    const r = await call('POST', `/console/companies/${C.companyId}/unsuspend`);
+    expect(r.statusCode).toBe(200);
+    expect((await db().query('select status from companies where id = $1', [C.companyId])).rows[0].status).toBe('active');
+    const ca = await asUser(C.adminId);
+    expect((await env.app.inject({ method: 'GET', url: '/company/users', ...ca })).statusCode).toBe(200);
+    const audit = await db().query("select actor_user_id from audit_events where action = 'company_unsuspended' and company_id = $1", [C.companyId]);
+    expect(audit.rows.map((x) => x.actor_user_id)).toEqual([saId]);
+    expect((await call('POST', `/console/companies/${randomUUID()}/unsuspend`)).statusCode).toBe(404);
   });
 });
 
