@@ -9,12 +9,13 @@ import {
   createIpLimiter,
 } from '../auth/limits.js';
 import { recordLoginEvent, type LoginEventKind } from '../auth/loginHistory.js';
-import { hashPassword, verifyPassword } from '../auth/password.js';
+import { checkPasswordPolicy, hashPassword, verifyPassword } from '../auth/password.js';
 import {
   SESSION_COOKIE,
   clearSessionCookie,
   createSession,
   revokeSession,
+  revokeUserSessions,
   setSessionCookie,
 } from '../auth/sessions.js';
 import { enableTotpIfUnchanged, storeNewSecret, totpUri, verifyTotpForUser, verifyTotpReturningCipher } from '../auth/totp.js';
@@ -39,6 +40,14 @@ const confirmBody = z.object({
   code: z.string().regex(/^\d{6}$/),
 });
 const setupBody = z.object({ pendingId: z.string().min(1).max(200).optional() }).default({});
+
+const resetStartBody = z.object({ email: z.string().max(320) });
+const resetFinishBody = z.object({
+  email: z.string().max(320),
+  code: z.string().regex(/^\d{6}$/),
+  newPassword: z.string().min(1).max(1024),
+  totp: z.string().regex(/^\d{6}$/).optional(),
+});
 
 const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
 
@@ -75,7 +84,9 @@ export async function authRoutes(
     if (req.method === 'POST' && (route === '/auth/login' ||
         route === '/auth/verify' ||
         route === '/auth/totp/setup' ||
-        route === '/auth/totp/confirm')) {
+        route === '/auth/totp/confirm' ||
+        route === '/auth/reset/start' ||
+        route === '/auth/reset/finish')) {
       if (!limiter.hit(`${route}|${req.ip}`)) return reply.code(429).send({ error: 'rate_limited' });
     }
   });
@@ -314,6 +325,62 @@ export async function authRoutes(
     await event(req, 'code_ok', u, u.email);
     setSessionCookie(reply, token);
     return { csrfToken: session.csrfToken };
+  });
+
+  const RESET_USER_SQL = `select u.id, u.company_id, u.email, u.role, u.status, u.password_hash, u.totp_enabled,
+              u.failed_attempts, u.locked_until, c.status as company_status
+       from users u left join companies c on c.id = u.company_id
+       where lower(u.email) = $1`;
+
+  // Always 200 with the same body, so account existence is not revealed.
+  app.post('/auth/reset/start', async (req, reply) => {
+    const parsed = resetStartBody.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'invalid_request' });
+    const email = parsed.data.email.trim().toLowerCase();
+    const u = (await db.query<UserRow>(RESET_USER_SQL, [email])).rows[0];
+    if (u && u.status === 'active' && u.company_status !== 'suspended' && u.password_hash) {
+      const issued = await issueEmailCode(db, clock, u.id, 'reset');
+      if ('code' in issued) {
+        await mailer.send({
+          to: u.email,
+          subject: 'Your VertexLumia password reset code',
+          text: `Your VertexLumia password reset code is ${issued.code}. It is valid for 10 minutes. If you did not ask for this, ignore this email.`,
+        });
+      }
+    }
+    return { ok: true };
+  });
+
+  app.post('/auth/reset/finish', async (req, reply) => {
+    const parsed = resetFinishBody.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'invalid_request' });
+    const policy = checkPasswordPolicy(parsed.data.newPassword);
+    if (!policy.ok) return reply.code(400).send({ error: 'weak_password', reason: policy.reason });
+    const fail = () => reply.code(401).send({ error: 'invalid_credentials' });
+    const email = parsed.data.email.trim().toLowerCase();
+
+    const u = (await db.query<UserRow>(RESET_USER_SQL, [email])).rows[0];
+    if (!u || u.status !== 'active' || u.company_status === 'suspended' || !u.password_hash) return fail();
+
+    // Second factor first, so an emailed code cannot be guessed without it.
+    if (u.role === 'super_admin' || u.totp_enabled) {
+      if (!parsed.data.totp) return fail();
+      if (!(await verifyTotpForUser(db, clock, u.id, parsed.data.totp, totpKey))) return fail();
+    }
+    if ((await verifyEmailCode(db, clock, u.id, 'reset', parsed.data.code)) !== 'ok') return fail();
+
+    await db.query(
+      'update users set password_hash = $2, failed_attempts = 0, failed_window_start = null, locked_until = null where id = $1',
+      [u.id, await hashPassword(parsed.data.newPassword)],
+    );
+    await revokeUserSessions(db, u.id);
+    await event(req, 'password_reset', u, u.email);
+    await db.query(
+      `insert into audit_events (company_id, actor_user_id, action, detail, created_at)
+       values ($1, $2, 'password_reset', null, $3)`,
+      [u.company_id, u.id, clock.now()],
+    );
+    return { ok: true };
   });
 
   app.post('/auth/logout', async (req, reply) => {

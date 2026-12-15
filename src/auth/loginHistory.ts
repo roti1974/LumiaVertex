@@ -7,6 +7,7 @@ export type LoginEventKind =
   | 'code_fail'
   | 'locked'
   | 'logout'
+  | 'password_reset'
   | 'login_as_start'
   | 'login_as_end';
 
