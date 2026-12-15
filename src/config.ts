@@ -5,7 +5,7 @@ export type AppEnv = 'dev' | 'test' | 'production';
 
 /**
  * Development/test defaults. They exist so a fresh checkout and the test suite run with no setup.
- * Outside APP_ENV=dev|test none of them may be used (see assertProductionSecrets).
+ * Outside APP_ENV=dev|test none of them may be used (see loadConfig).
  */
 export const DEV_DEFAULTS = {
   PG_ADMIN_PASSWORD: 'vl_admin_dev',
@@ -58,7 +58,10 @@ const trustProxy = z
   });
 
 const schema = z.object({
-  APP_ENV: z.enum(['dev', 'test', 'production']).default('dev'),
+  // No default: a deploy that omits APP_ENV must not silently get dev keys and the console mailer.
+  APP_ENV: z.enum(['dev', 'test', 'production'], {
+    error: 'APP_ENV must be set to one of: dev, test, production',
+  }),
   PG_HOST: z.string().default('localhost'),
   PG_PORT: z.coerce.number().int().default(5432),
   PG_ADMIN_USER: z.string().default('vl_admin'),
@@ -106,7 +109,17 @@ export class ConfigError extends Error {}
 export const isDevLike = (cfg: Pick<Config, 'appEnv'>): boolean => cfg.appEnv === 'dev' || cfg.appEnv === 'test';
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const e = schema.parse(env);
+  const parsed = schema.safeParse(env);
+  if (!parsed.success) {
+    const envIssue = parsed.error.issues.find((i) => i.path[0] === 'APP_ENV');
+    if (envIssue) {
+      throw new ConfigError(
+        `APP_ENV must be set to one of: dev, test, production (got ${env.APP_ENV ? JSON.stringify(env.APP_ENV) : 'nothing'})`,
+      );
+    }
+    throw parsed.error;
+  }
+  const e = parsed.data;
   const appEnv = e.APP_ENV;
   const devLike = appEnv === 'dev' || appEnv === 'test';
 

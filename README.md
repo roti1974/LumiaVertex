@@ -15,7 +15,7 @@ Status: phase 0 (foundations: accounts, sign-in, companies, super admin console,
 
 ## Production settings
 
-Set `APP_ENV=production` everywhere except local development and tests. Outside `dev`/`test` the server refuses to start when any of `APP_DATA_PASSWORD`, `APP_CONTROL_PASSWORD`, `CONSOLE_ROLE_PASSWORD`, `TOTP_ENC_KEY` or `SETTINGS_ENC_KEY` is missing or still set to its development default, when `PG_ADMIN_PASSWORD` is the development default, or when mail is not configured. Mail goes through Amazon SES v2: set `SES_FROM` and `SES_REGION` (or `AWS_REGION`); AWS credentials come from the standard provider chain. The console mailer (prints codes and links to stdout) is refused outside `dev`/`test`.
+Set `APP_ENV` explicitly: `production` everywhere except local development (`dev`) and tests (`test`). The server and scripts refuse to start when it is unset or not one of `dev`, `test`, `production`. Outside `dev`/`test` the server refuses to start when any of `APP_DATA_PASSWORD`, `APP_CONTROL_PASSWORD`, `CONSOLE_ROLE_PASSWORD`, `TOTP_ENC_KEY` or `SETTINGS_ENC_KEY` is missing or still set to its development default, when `PG_ADMIN_PASSWORD` is the development default, or when mail is not configured. Mail goes through Amazon SES v2: set `SES_FROM` and `SES_REGION` (or `AWS_REGION`); AWS credentials come from the standard provider chain. The console mailer (prints codes and links to stdout) is refused outside `dev`/`test`.
 
 The server does not need `PG_ADMIN_PASSWORD`; only the migration and break-glass scripts do.
 

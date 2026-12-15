@@ -28,13 +28,13 @@ async function recordedIp(app = env.app): Promise<string> {
 
 describe('TRUST_PROXY', () => {
   it('parses off, hop counts and CIDR lists, and never accepts true', () => {
-    expect(loadConfig({}).trustProxy).toBe(false);
-    expect(loadConfig({ TRUST_PROXY: '' }).trustProxy).toBe(false);
-    expect(loadConfig({ TRUST_PROXY: '0' }).trustProxy).toBe(false);
-    expect(loadConfig({ TRUST_PROXY: '1' }).trustProxy).toBe(1);
-    expect(loadConfig({ TRUST_PROXY: '10.0.0.0/8, 192.168.1.1' }).trustProxy).toEqual(['10.0.0.0/8', '192.168.1.1']);
+    expect(loadConfig({ APP_ENV: 'test' }).trustProxy).toBe(false);
+    expect(loadConfig({ APP_ENV: 'test', TRUST_PROXY: '' }).trustProxy).toBe(false);
+    expect(loadConfig({ APP_ENV: 'test', TRUST_PROXY: '0' }).trustProxy).toBe(false);
+    expect(loadConfig({ APP_ENV: 'test', TRUST_PROXY: '1' }).trustProxy).toBe(1);
+    expect(loadConfig({ APP_ENV: 'test', TRUST_PROXY: '10.0.0.0/8, 192.168.1.1' }).trustProxy).toEqual(['10.0.0.0/8', '192.168.1.1']);
     for (const bad of ['true', 'TRUE', 'yes', '-1', '1.5', '10.0.0.0/33', 'not-an-ip', '10.0.0.0/8,']) {
-      expect(() => loadConfig({ TRUST_PROXY: bad }), bad).toThrow();
+      expect(() => loadConfig({ APP_ENV: 'test', TRUST_PROXY: bad }), bad).toThrow();
     }
   });
 

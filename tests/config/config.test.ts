@@ -28,8 +28,17 @@ const SECRETS = [
 ] as const;
 
 describe('config: APP_ENV', () => {
-  it('defaults to dev and uses the dev defaults there', () => {
-    const c = loadConfig({});
+  it('refuses to start when APP_ENV is unset or empty, naming the variable', () => {
+    expect(() => loadConfig({})).toThrow(ConfigError);
+    expect(() => loadConfig({})).toThrow('APP_ENV');
+    expect(() => loadConfig({ APP_ENV: '' })).toThrow('APP_ENV');
+    // A production-looking config that merely omits APP_ENV must not fall back to dev keys.
+    const { APP_ENV: _omit, ...noEnv } = PROD;
+    expect(() => loadConfig(noEnv)).toThrow('APP_ENV');
+  });
+
+  it('uses the dev defaults under APP_ENV=dev', () => {
+    const c = loadConfig({ APP_ENV: 'dev' });
     expect(c.appEnv).toBe('dev');
     expect(c.totpEncKey).toBe(DEV_DEFAULTS.TOTP_ENC_KEY);
     expect(c.appControlPassword).toBe(DEV_DEFAULTS.APP_CONTROL_PASSWORD);
@@ -37,7 +46,13 @@ describe('config: APP_ENV', () => {
   });
 
   it('rejects an unknown APP_ENV', () => {
-    expect(() => loadConfig({ APP_ENV: 'staging' })).toThrow();
+    expect(() => loadConfig({ APP_ENV: 'staging' })).toThrow(ConfigError);
+    expect(() => loadConfig({ APP_ENV: 'staging' })).toThrow('APP_ENV');
+  });
+
+  it('production with dev-default secrets still throws', () => {
+    const devSecrets = { ...PROD, ...Object.fromEntries(SECRETS.map((n) => [n, DEV_DEFAULTS[n]])) };
+    expect(() => loadConfig(devSecrets)).toThrow(ConfigError);
   });
 
   it('accepts a complete production config', () => {
@@ -90,7 +105,7 @@ describe('mailer selection', () => {
   const pools = {} as Pools; // buildApp only registers plugins; nothing connects until a request.
 
   it('dev/test get the console mailer, production gets SES', () => {
-    expect(createMailer(loadConfig({}))).toBeInstanceOf(ConsoleMailer);
+    expect(createMailer(loadConfig({ APP_ENV: 'dev' }))).toBeInstanceOf(ConsoleMailer);
     expect(createMailer(loadConfig(PROD))).toBeInstanceOf(SesMailer);
   });
 
@@ -102,7 +117,7 @@ describe('mailer selection', () => {
 
   it('buildApp accepts a real mailer in production and the console mailer in dev', async () => {
     const prod = buildApp({ pools, clock: systemClock, mailer: new CapturingMailer(), config: loadConfig(PROD) });
-    const dev = buildApp({ pools, clock: systemClock, mailer: new ConsoleMailer(), config: loadConfig({}) });
+    const dev = buildApp({ pools, clock: systemClock, mailer: new ConsoleMailer(), config: loadConfig({ APP_ENV: 'dev' }) });
     await Promise.all([prod.close(), dev.close()]);
   });
 
