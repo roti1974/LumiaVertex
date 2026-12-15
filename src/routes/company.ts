@@ -58,8 +58,11 @@ export async function companyRoutes(
     const parsed = inviteBody.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_request' });
     const { email, role } = parsed.data;
-    const exists = await db.query('select 1 from users where lower(email) = $1', [email]);
-    if (exists.rowCount) return reply.code(409).send({ error: 'email_exists' });
+    const exists = await db.query('select company_id from users where lower(email) = $1', [email]);
+    const row = exists.rows[0];
+    if (row?.company_id === s.companyId) return reply.code(409).send({ error: 'email_exists' });
+    // An account elsewhere must look like a fresh email: respond the same, send nothing.
+    if (row) return reply.code(201).send({ ok: true });
     const { link } = await createInvite(db, clock, {
       companyId: s.companyId,
       email,

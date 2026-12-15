@@ -140,6 +140,29 @@ describe('company routes', () => {
     expect(dup.statusCode).toBe(409);
   });
 
+  it('does not reveal accounts of other companies when inviting', async () => {
+    const a = await mkCompany('Acme');
+    const b = await mkCompany('Globex');
+    await db().query(
+      `insert into users (company_id, email, role, password_hash) values (null,'root@platform.test','super_admin',null)`);
+    const s = await asUser(a.adminId);
+    const inv = (email: string) =>
+      env.app.inject({ method: 'POST', url: '/company/users/invite', ...s, payload: { email, role: 'member' } });
+    const fresh = await inv('brand-new@acme.test');
+    const before = env.mailer.sent.length;
+    const other = await inv(b.adminEmail);
+    const root = await inv('root@platform.test');
+    expect(other.statusCode).toBe(fresh.statusCode);
+    expect(other.body).toBe(fresh.body);
+    expect(root.statusCode).toBe(fresh.statusCode);
+    expect(root.body).toBe(fresh.body);
+    expect(env.mailer.sent.length).toBe(before);
+    const n = await db().query("select 1 from invitations where email in ($1, 'root@platform.test')", [b.adminEmail]);
+    expect(n.rowCount).toBe(0);
+    expect((await inv(a.adminEmail)).statusCode).toBe(409);
+    await db().query("delete from users where email = 'root@platform.test'");
+  });
+
   it('lists the support user as Platform support, which cannot log in by password', async () => {
     const c = await mkCompany('Acme');
     const s = await asUser(c.adminId);
