@@ -165,10 +165,12 @@ Saved per company, never shared across companies:
 - Each query result the agent runs is stored per company. The agent never receives a shell or file tools.
 - **Connector wrapper:** the agent never calls a connector directly. The server runs each query, applies the row limit and masking, stores the full result, and gives the agent only a summary and a small sample. Large pulls therefore do not pass through the AI, which keeps runs fast and cheap and makes every figure traceable.
 - **Retention:** full rows are kept for a default of 30 days (my call for the number), then deleted. Only aggregates remain after that. What expires is the rows: a card's evidence keeps the query text, the run time and the aggregate result, so it stays checkable after the rows are gone. The company admin can change the number of days (1 to 365, my call).
-- **Masking, on by default:** names, IDs, user names, emails, phone numbers, addresses and any other identifying values are replaced before the data reaches the AI or is stored. The company admin can turn masking off. Turning it off needs a confirmation warning and is logged. Masking controls what the AI and Anthropic see. It does not protect data at rest: while rows are retained, the code-to-real-value map sits beside them under the same per-company encryption and isolation.
-- Masked values are stable pseudonyms made with a secret key per company (for example `CUST-7F3A`), so the same customer has the same code in HubSpot and Salesforce and joins across systems still work. The server keeps an encrypted code-to-real-value map for the retention period so follow-up lookups by code work, and deletes it with the rows (my call).
-- Free text (notes, email bodies) cannot be masked reliably. With masking on it is redacted by pattern on a best-effort basis, and client terms must say so (my call).
-- With masking on, an export shows the codes, not real names. A company that needs real names in exports turns masking off. The same goes for card and chat text written while masking is on: once the map expires, a code can no longer be traced to a customer.
+- **Masking happens before fetching, in the server, not in the skill.** A skill is only a request to the AI and could be talked out of it; the connector wrapper enforces masking in code, so masked values never reach the AI, Anthropic or storage.
+- **Per-field settings:** for each connected system the company admin sees its fields, each with a "mask" switch. Defaults: on for names, IDs, user names, emails and phone numbers; off for addresses and for business fields (stages, dates, amounts, statuses, counts). Any field can be switched either way; every change is logged.
+- **Masked fields are never stored in clear.** A masked field is either not requested at all, or turned into a stable code as it arrives (for example `CUST-7F3A`, made with a secret key per company) and the real value is discarded at once. The same customer gets the same code in every system, so joins across systems still work. No map from codes back to real values is kept, so nobody, including the super admin, can trace a code to a person.
+- **Free text** (notes, email bodies) cannot be masked reliably. It is a field like any other: off-limits by default while any masked field exists in that system, and the company admin can allow it, with a warning that it may contain identifying details (my call).
+- **Unmasked fields** are stored as fetched, kept for the retention period, and then deleted.
+- With masking, exports and card text show codes for masked fields, never real values. A company that needs real values for a field switches its mask off.
 - **Analysis tool (read-only):** lets the agent join and aggregate the stored results of several systems with SQL, so joins across systems are done by code and not by the model. It can only see that company's stored results.
 - **Export tool (run by the server, not the AI):** the agent asks to export a stored result set as a workbook, naming columns and sheets. The server builds the .xlsx from the stored results and saves it under that company's own storage prefix. The file is logged and shown in the card's history.
 - Every figure in an export traces to a stored query, as everywhere else.
@@ -210,9 +212,9 @@ The super admin account has its own area, hidden from every company user.
 
 - Login history kept 24 months.
 - Chat threads shared within a company, not private per user.
-- Super admin can log in to a company, time-limited, fully logged and visible to the company (section 17).
+- Super admin can log in to a company with full company-admin rights, time-limited, fully logged and visible to the company (section 17). The owner wants full rights for now, to test and fine-tune with companies; a view-only default can be revisited later.
 - Super admin login uses a stronger second factor than an emailed code (authenticator app or security key), because that account reaches every company. Offered to company admins too. Waiting for your OK.
-- Retention default 30 days; masking on by default with consistent pseudonyms per company.
+- Retention default 30 days. Masking set per field, enforced in the server before fetching; addresses unmasked by default; no code-to-name map kept.
 - "Other" systems greyed out until the super admin approves them.
 - No web access in data sessions.
 - Numbers without a source query are removed from drafts.
