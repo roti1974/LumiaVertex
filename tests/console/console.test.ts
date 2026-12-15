@@ -161,12 +161,15 @@ describe('companies', () => {
 
   it('unsuspends a company: its users can sign in again (new sessions work) and an audit row is written', async () => {
     const C = await mkCompany('Pausedco');
+    const before = await asUser(C.adminId);
     expect((await call('POST', `/console/companies/${C.companyId}/suspend`)).statusCode).toBe(200);
     const r = await call('POST', `/console/companies/${C.companyId}/unsuspend`);
     expect(r.statusCode).toBe(200);
     expect((await db().query('select status from companies where id = $1', [C.companyId])).rows[0].status).toBe('active');
     const ca = await asUser(C.adminId);
     expect((await env.app.inject({ method: 'GET', url: '/company/users', ...ca })).statusCode).toBe(200);
+    // a session from before the suspension does not come back to life
+    expect((await env.app.inject({ method: 'GET', url: '/company/users', ...before })).statusCode).toBe(401);
     const audit = await db().query("select actor_user_id from audit_events where action = 'company_unsuspended' and company_id = $1", [C.companyId]);
     expect(audit.rows.map((x) => x.actor_user_id)).toEqual([saId]);
     expect((await call('POST', `/console/companies/${randomUUID()}/unsuspend`)).statusCode).toBe(404);

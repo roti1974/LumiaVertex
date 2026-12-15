@@ -172,8 +172,23 @@ export async function consoleRoutes(app: FastifyInstance, opts: ConsoleDeps): Pr
   app.post('/console/companies/:id/suspend', async (req, reply) => {
     const id = await companyIdParam(req, reply);
     if (!id) return;
-    await db.query("update companies set status = 'suspended' where id = $1", [id]);
-    await audit(id, req, 'company_suspended', {});
+    const client = await db.connect();
+    try {
+      await client.query('begin');
+      await client.query("update companies set status = 'suspended' where id = $1", [id]);
+      // Revoke, not just block, so unsuspending later does not revive these sessions.
+      await client.query('select console_revoke_company_sessions($1)', [id]);
+      await client.query(
+        `insert into audit_events (company_id, actor_user_id, action, detail, created_at) values ($1, $2, $3, $4, $5)`,
+        [id, actor(req), 'company_suspended', '{}', clock.now()],
+      );
+      await client.query('commit');
+    } catch (err) {
+      await client.query('rollback').catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
     return { ok: true };
   });
 
