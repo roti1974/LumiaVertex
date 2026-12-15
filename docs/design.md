@@ -83,6 +83,8 @@ Why: the company no longer hand-builds its roadmap each quarter. It refreshes fr
 - **Storage:** S3 for session copies, one prefix and one encryption key per company.
 - **Secrets:** AWS Secrets Manager and KMS, with a separate key per company for stored credentials.
 - **Email:** AWS SES for one-time codes.
+- **Deployment:** everything is defined as code (Terraform or CDK, my call), with separate dev and production environments, deployed from the GitHub repo.
+- **Backups:** automated database backups and a tested restore, kept in the same region.
 - **Hosting:** container (Fargate or EC2), CloudWatch logs, web application firewall.
 
 ## 7. Login and account security
@@ -98,7 +100,7 @@ Why: the company no longer hand-builds its roadmap each quarter. It refreshes fr
 
 Isolation is enforced by code, database and credentials. It is never left to the AI.
 
-- Every table carries `company_id`. The app connects to Postgres as a role that cannot bypass row-level security. A query without the company set returns nothing.
+- Every table carries `company_id`. The app connects to Postgres as a role that cannot bypass row-level security. A query without the company set returns nothing. The company is set per database transaction, so a pooled connection can never carry one company's setting into another request.
 - Each agent session receives only: that company's connector credentials, tools restricted to read-only, a throwaway working folder, and that company's system profile. No shared memory, no shared files.
 - Tool allowlist is explicit. No shell, no file read or write, no web access in sessions that touch company data. Only that company's approved read-only connector tools.
 - Credentials are encrypted per company. They never appear in prompts, logs or the UI after saving.
@@ -111,7 +113,7 @@ Isolation is enforced by code, database and credentials. It is never left to the
 Saved per company, never shared across companies:
 
 - **Login history:** user, company, time, IP, device, success or failure, code failures, lockouts, logout. Kept 24 months (my call). Visible to that company's admin and to the super admin.
-- **Chats:** every message with company, card, thread, author, time, and the queries the AI ran. One session per thread, resumable. Threads belong to a card in a company, are shared with that company's users, and each message is tagged with its author.
+- **Chats:** every message with company, card, thread, author, time, and the queries the AI ran. One session per thread, resumable. Threads belong to a card in a company, are shared with that company's users, and each message is tagged with its author. Only one message runs in a thread at a time; others queue, so two people writing together cannot corrupt the session.
 - **Card state:** every edit keeps who, when and what changed. Play and discovery results are drafts until a person accepts them.
 - **Agent runs:** status, duration, tokens and cost, which queries ran.
 - **Deletion:** a company admin can delete a thread, which removes the database copy, the session copies and the stored query results. Company offboarding purges everything.
@@ -123,6 +125,7 @@ Saved per company, never shared across companies:
 - **"Other" systems:** the option is shown on the connections page but greyed out, with the note "Needs super admin approval". A company cannot connect a server address of its own. The super admin approves each new system type before it can be used. This stops anyone pointing the platform at addresses inside the owner's own network.
 - For each connection the admin sees the list of available tools and marks which are allowed. Tools that look like they write are off by default. Only allowed read tools reach the agent.
 - A connection test and status show on the settings page.
+- **Request budget:** each connection has a limit on requests per minute and per day, kept below the company's own system quota (HubSpot and Salesforce cap daily API calls). Discovery and Play slow down or stop when the budget is used, and the settings page shows the usage, so the company's own staff are never locked out of their system.
 - **System profile:** after connecting, the agent maps the system: which objects and fields exist, how full they are, stage names, picklist values, volumes. It saves only aggregate statistics and a few masked samples, per company, and refreshes on request. Discovery, Play and Chat all read this profile, since no schema is assumed.
 
 ## 11. Board and sample cards
@@ -130,13 +133,14 @@ Saved per company, never shared across companies:
 - The existing Board, Table, Summary and Process flow views carry over.
 - **No company-specific content anywhere:** the samples and skills are rewritten generically. Remove all names, case numbers, field names and figures from the current board. Keep industry examples that cite public sources.
 - Sample cards are reference only and read-only. A new company's board starts from a copy of the samples, with its own state from then on.
+- The owner's own existing board is imported as data into the owner's company when it becomes the first tenant. It is never part of the code, the skills or the sample cards.
 - Card fields: title, what it is, examples, evidence, source or proof, KPIs, impact inputs and result, status, priority, notes.
 
 ## 12. Play
 
 - Starts one agent session for that card. Inputs: the card, the company's system profile, and generic conventions.
 - The agent plans read-only queries, runs them, and writes a draft of the card fields.
-- Every number in the draft references the query that produced it. The server checks that the number appears in the stored result; unsupported numbers are removed.
+- Every number in the draft references the stored query that produced it. A number must appear in that result, or be computed from stored results by an analysis query (totals, averages, percentages), which is stored too. Unsupported numbers are removed.
 - The user sees live progress, can cancel, and accepts or edits the draft. Each run has a spending cap.
 
 ## 13. Chat
@@ -150,16 +154,18 @@ Saved per company, never shared across companies:
 - One card per supply-chain stage and sub-stage. Default list: Marketing, Sales, Quote, Pre-shipping, Support and tracking, Fulfilment, Trucking, Customs release, and others. Editable per company.
 - **Run** on a stage: the "stage investigator" skill uses the company's profile and read-only queries to look for bottlenecks, quantifies the impact, and proposes AI use cases.
 - Output goes to a **review inbox** as draft use-case cards with evidence (numbers with their queries), the impact estimate and its assumptions, and a proposed automation or AI solution with its quantified benefit and the effort and cost to build it. Accepting moves the card to the matching topic lane with a "discovered" badge.
+- **Company assumptions:** estimates of savings and cost need inputs only the company knows (for example hourly staff cost, average order value, cost of an error). The company admin enters them on an assumptions page. Every estimate cites the assumptions it used, and a card with a missing assumption says which one is needed instead of guessing.
 - "Run all stages" button, with spending caps per run and per company per month.
 
 ## 15. Stored results, masking, analysis and Excel exports
 
 - Each query result the agent runs is stored per company. The agent never receives a shell or file tools.
-- **Retention:** full rows are kept for a default of 30 days (my call for the number), then deleted. Only aggregates remain after that. The company admin can change the number of days (1 to 365, my call).
-- **Masking, on by default:** names, IDs, user names, emails, phone numbers, addresses and any other identifying values are replaced before the data reaches the AI or is stored. The company admin can turn masking off. Turning it off needs a confirmation warning and is logged.
+- **Connector wrapper:** the agent never calls a connector directly. The server runs each query, applies the row limit and masking, stores the full result, and gives the agent only a summary and a small sample. Large pulls therefore do not pass through the AI, which keeps runs fast and cheap and makes every figure traceable.
+- **Retention:** full rows are kept for a default of 30 days (my call for the number), then deleted. Only aggregates remain after that. What expires is the rows: a card's evidence keeps the query text, the run time and the aggregate result, so it stays checkable after the rows are gone. The company admin can change the number of days (1 to 365, my call).
+- **Masking, on by default:** names, IDs, user names, emails, phone numbers, addresses and any other identifying values are replaced before the data reaches the AI or is stored. The company admin can turn masking off. Turning it off needs a confirmation warning and is logged. Masking controls what the AI and Anthropic see. It does not protect data at rest: while rows are retained, the code-to-real-value map sits beside them under the same per-company encryption and isolation.
 - Masked values are stable pseudonyms made with a secret key per company (for example `CUST-7F3A`), so the same customer has the same code in HubSpot and Salesforce and joins across systems still work. The server keeps an encrypted code-to-real-value map for the retention period so follow-up lookups by code work, and deletes it with the rows (my call).
 - Free text (notes, email bodies) cannot be masked reliably. With masking on it is redacted by pattern on a best-effort basis, and client terms must say so (my call).
-- With masking on, an export shows the codes, not real names. A company that needs real names in exports turns masking off.
+- With masking on, an export shows the codes, not real names. A company that needs real names in exports turns masking off. The same goes for card and chat text written while masking is on: once the map expires, a code can no longer be traced to a customer.
 - **Analysis tool (read-only):** lets the agent join and aggregate the stored results of several systems with SQL, so joins across systems are done by code and not by the model. It can only see that company's stored results.
 - **Export tool (run by the server, not the AI):** the agent asks to export a stored result set as a workbook, naming columns and sheets. The server builds the .xlsx from the stored results and saves it under that company's own storage prefix. The file is logged and shown in the card's history.
 - Every figure in an export traces to a stored query, as everywhere else.
@@ -179,7 +185,8 @@ Saved per company, never shared across companies:
 The super admin account has its own area, hidden from every company user.
 
 - **See everything:** a list of all companies and all their users, with status, last login, connected systems and usage. Content (cards, chats) is viewable through "log in as" below.
-- **Log in as a company:** the super admin picks a company and starts a session acting as a company admin of that company. The session is time-limited (60 minutes, my call), shows a clear "acting on behalf of" banner, and ends on logout or timeout. Every action is tagged "by super admin on behalf of" in the history, and each session appears in that company's login history so the company can see it. The super admin never gets a user's password or one-time codes, never sees stored connector secrets in clear, and cannot change or delete the audit records.
+- **Log in as a company:** the super admin picks a company and starts a session acting as a company admin of that company. The session is time-limited (60 minutes, my call), shows a clear "acting on behalf of" banner, and ends on logout or timeout. Every action is tagged "by super admin on behalf of" in the history, and each session appears in that company's login history so the company can see it. The super admin never gets a user's password or one-time codes, never sees stored connector secrets in clear, and cannot change or delete the audit records (audit tables are append-only for every application role).
+- **How the console reads:** the lists of companies and users come through a separate, narrow database role that can read metadata only (names, status, last login, usage; never cards, chats or results). Content is reachable only through "log in as", which sets the company like any other user, so row-level security stays unbroken and the isolation tests cover this path too.
 - **Usage limits per company (settings visible and editable only by the super admin):**
   - tokens: a limit per day, per week and per month;
   - rows: a maximum number of rows returned per query.
@@ -190,7 +197,7 @@ The super admin account has its own area, hidden from every company user.
 ## 18. Needed from the owner
 
 - An Anthropic API key under the owner's commercial account, plus review of retention and data terms.
-- AWS account details, a domain, and a verified sender address for email.
+- AWS account details and the AWS region (it matters for client data terms), a domain, and a verified sender address for email. Ask AWS early to move email out of its test mode (it can take days), or one-time codes will reach only a few verified addresses.
 - Client terms and a data-processing agreement, checked by a lawyer. They must disclose the super admin's ability to log in to a company, and the limits of masking free text.
 - Which "other" systems to support after Salesforce and HubSpot.
 - Confirm retention periods (login history, chats, stored query results).
@@ -207,5 +214,7 @@ The super admin account has its own area, hidden from every company user.
 - No web access in data sessions.
 - Numbers without a source query are removed from drafts.
 - System profile stores aggregates and masked samples only.
-- TypeScript, Postgres and Fargate or EC2.
+- TypeScript, Postgres and Fargate or EC2; infrastructure as code with separate dev and production.
+- Connector calls go through a server wrapper that stores results and shows the AI only a summary and sample.
+- Request budgets per connection, a queue per chat thread, and an assumptions page per company.
 - Excel export is built by the server from stored results, not by the AI. Plain workbooks in v1.
