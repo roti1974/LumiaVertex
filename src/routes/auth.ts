@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { issueEmailCode, verifyEmailCode } from '../auth/emailCode.js';
+import { issueEmailCode, rehearseIssueEmailCode, verifyEmailCode, type CodePurpose } from '../auth/emailCode.js';
 import {
   LOCKOUT_DURATION_MS,
   LOCKOUT_FAILURES,
@@ -90,6 +90,20 @@ export async function authRoutes(
       '/auth/reset/finish',
     ]),
   );
+
+  /** The one email a user gets when a daily cap pauses one of their emailed-code flows. */
+  const lockNotice = (email: string, purpose: CodePurpose) => () =>
+    sendInBackground(mailer, {
+      to: email,
+      subject:
+        purpose === 'reset'
+          ? 'Password reset paused on your VertexLumia account'
+          : 'Emailed codes paused on your VertexLumia account',
+      text:
+        'There have been too many emailed codes or wrong codes on your VertexLumia account in the last 24 hours, ' +
+        `so ${purpose === 'reset' ? 'password reset' : 'emailed codes'} for your account is paused for up to 24 hours. ` +
+        'If this was not you, contact your administrator.',
+    });
 
   async function createPending(userId: string | null, step: 'code' | 'totp' | 'totp_setup'): Promise<string> {
     const id = randomBytes(32).toString('base64url');
@@ -188,7 +202,7 @@ export async function authRoutes(
     if (u!.totp_enabled) {
       return { step: 'totp', pendingId: await createPending(u!.id, 'totp') };
     }
-    const issued = await issueEmailCode(db, clock, u!.id, 'login');
+    const issued = await issueEmailCode(db, clock, u!.id, 'login', lockNotice(u!.email, 'login'));
     if ('code' in issued) {
       sendInBackground(mailer, {
         to: u!.email,
@@ -221,7 +235,7 @@ export async function authRoutes(
     const ok =
       pending.step === 'totp'
         ? await verifyTotpForUser(db, clock, u.id, parsed.data.code, totpKey)
-        : (await verifyEmailCode(db, clock, u.id, 'login', parsed.data.code)) === 'ok';
+        : (await verifyEmailCode(db, clock, u.id, 'login', parsed.data.code, lockNotice(u.email, 'login'))) === 'ok';
     if (!ok) {
       await event(req, 'code_fail', u, u.email);
       return fail();
@@ -339,7 +353,7 @@ export async function authRoutes(
     const email = parsed.data.email.trim().toLowerCase();
     const u = (await db.query<UserRow>(RESET_USER_SQL, [email])).rows[0];
     if (u && u.status === 'active' && u.company_status !== 'suspended' && u.password_hash) {
-      const issued = await issueEmailCode(db, clock, u.id, 'reset');
+      const issued = await issueEmailCode(db, clock, u.id, 'reset', lockNotice(u.email, 'reset'));
       if ('code' in issued) {
         sendInBackground(mailer, {
           to: u.email,
@@ -347,6 +361,8 @@ export async function authRoutes(
           text: `Your VertexLumia password reset code is ${issued.code}. It is valid for 10 minutes. If you did not ask for this, ignore this email.`,
         });
       }
+    } else {
+      await rehearseIssueEmailCode(db, clock, 'reset');
     }
     return { ok: true };
   });
@@ -363,7 +379,9 @@ export async function authRoutes(
     if (!u || u.status !== 'active' || u.company_status === 'suspended' || !u.password_hash) return fail();
 
     // Emailed code first: TOTP is only checked after a good code, so strangers cannot burn the TOTP failure cap.
-    if ((await verifyEmailCode(db, clock, u.id, 'reset', parsed.data.code)) !== 'ok') return fail();
+    if ((await verifyEmailCode(db, clock, u.id, 'reset', parsed.data.code, lockNotice(u.email, 'reset'))) !== 'ok') {
+      return fail();
+    }
     if (u.role === 'super_admin' || u.totp_enabled) {
       if (!parsed.data.totp) return fail();
       if (!(await verifyTotpForUser(db, clock, u.id, parsed.data.totp, totpKey))) return fail();
