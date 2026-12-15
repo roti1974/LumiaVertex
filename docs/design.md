@@ -31,6 +31,8 @@ Why: the company no longer hand-builds its roadmap each quarter. It refreshes fr
 
 ## 2. Users and roles
 
+- **Operator:** VertexLumia is the company that owns and runs the platform and signs the client terms. Its own company account (also named VertexLumia, section 11) is a normal tenant with no extra access; the operator's powers live only in the super admin role below.
+
 - **Super admin** (the owner; first account ranvit1974@gmail.com). Sees all companies and all their users, creates companies, invites each company's first admin, can log in to any company on its behalf, and alone manages usage limits per company. Details in section 17.
 - **Company admin.** Invites and removes that company's users, connects and disconnects systems, sees that company's login history and usage, deletes chats.
 - **Member.** Uses the board, Play, Chat and Auto-discovery for their company.
@@ -133,7 +135,7 @@ Saved per company, never shared across companies:
 - The existing Board, Table, Summary and Process flow views carry over.
 - **No company-specific content anywhere:** the samples and skills are rewritten generically. Remove all names, case numbers, field names and figures from the current board. Keep industry examples that cite public sources.
 - Sample cards are reference only and read-only. A new company's board starts from a copy of the samples, with its own state from then on.
-- The owner's own existing board is imported as data into the owner's company, named **"Ship"**, when it becomes the first tenant. It is a normal company instance: only Ship's users can see it, and it is never part of the code, the skills or the sample cards.
+- The owner's own existing board is imported as data into the owner's company, named **"VertexLumia"**, when it becomes the first tenant. It is a normal company instance: only its own users can see it, and it is never part of the code, the skills or the sample cards.
 - Card fields: title, what it is, examples, evidence, source or proof, KPIs, impact inputs and result, status, priority, notes.
 
 ## 12. Play
@@ -177,7 +179,7 @@ Saved per company, never shared across companies:
 1. Board, generic sample cards, Salesforce and HubSpot connections, system profile.
 2. Play and Chat, with the analysis tool and Excel export.
 3. Auto-discovery.
-4. Container per session, before the first outside company. Until then only the owner's own company ("Ship") is a tenant.
+4. Container per session, before the first outside company. Until then only the owner's own company ("VertexLumia") is a tenant.
 5. Future: the AI twin. A sandbox copy that mimics the company's environment, in which approved solutions are built, tested and visualised. It never writes to production. Needs its own design before any start: which data it copies (masked or synthetic), per-company isolation, and how a tested solution is handed over for the company to deploy itself.
 
 ## 17. Super admin console
