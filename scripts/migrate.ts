@@ -20,17 +20,25 @@ export async function ensureRoles(client: pg.PoolClient, pw: RolePasswords): Pro
     ['app_control', pw.appControlPassword],
     ['console_role', pw.consoleRolePassword],
   ];
-  // Serialise concurrent callers (parallel test files share one cluster).
-  await client.query('select pg_advisory_lock(727001)');
-  try {
-    for (const [name, password] of roles) {
-      const exists = await client.query('select 1 from pg_roles where rolname = $1', [name]);
-      const literal = (await client.query('select quote_literal($1) as l', [password])).rows[0].l;
-      const verb = exists.rowCount ? 'alter' : 'create';
-      await client.query(`${verb} role ${name} login nosuperuser nobypassrls password ${literal}`);
+  // Role DDL is cluster-wide but advisory locks are per database, and each caller
+  // migrates its own database, so a lock cannot serialise it. Instead retry the
+  // transient errors raised when parallel callers race on pg_authid.
+  for (const [name, password] of roles) {
+    const literal = (await client.query('select quote_literal($1) as l', [password])).rows[0].l;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const exists = await client.query('select 1 from pg_roles where rolname = $1', [name]);
+        const verb = exists.rowCount ? 'alter' : 'create';
+        await client.query(`${verb} role ${name} login nosuperuser nobypassrls password ${literal}`);
+        break;
+      } catch (err) {
+        const code = (err as { code?: string }).code;
+        // 42710 duplicate_object, 23505 unique_violation, XX000 "tuple concurrently updated"
+        const transient = code === '42710' || code === '23505' || code === 'XX000';
+        if (!transient || attempt >= 20) throw err;
+        await new Promise((r) => setTimeout(r, 25 + Math.random() * 75));
+      }
     }
-  } finally {
-    await client.query('select pg_advisory_unlock(727001)');
   }
 }
 

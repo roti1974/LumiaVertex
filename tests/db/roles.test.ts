@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
-import { roleUrl } from '../../src/config.js';
+import { adminUrl, roleUrl } from '../../src/config.js';
 import { makeTestEnv, type TestEnv } from '../helpers/testApp.js';
 
 let env: TestEnv;
@@ -63,24 +63,68 @@ describe('database roles', () => {
   });
 
   it('cards are isolated by company setting', async () => {
+    const A = '11111111-1111-1111-1111-111111111111';
+    const B = '22222222-2222-2222-2222-222222222222';
+    const count = async (client: pg.PoolClient) =>
+      (await client.query('select * from cards')).rows.length;
+
+    // Company A inserts and commits one row; it is visible inside its own transaction.
     const client = await env.pools.data.connect();
     try {
       await client.query('begin');
-      await client.query("select set_config('app.company_id', '11111111-1111-1111-1111-111111111111', true)");
-      await client.query(
-        "insert into cards (company_id, title) values ('11111111-1111-1111-1111-111111111111', 'a')",
-      );
+      await client.query("select set_config('app.company_id', $1, true)", [A]);
+      await client.query("insert into cards (company_id, title) values ($1, 'a')", [A]);
+      expect(await count(client)).toBe(1);
       const wrong = await codeOf(
-        client.query(
-          "insert into cards (company_id, title) values ('22222222-2222-2222-2222-222222222222', 'b')",
-        ),
+        client.query("insert into cards (company_id, title) values ($1, 'b')", [B]),
       );
       expect(wrong).toBe('42501');
       await client.query('rollback');
+
+      // Rollback undid the insert above; redo and commit.
+      await client.query('begin');
+      await client.query("select set_config('app.company_id', $1, true)", [A]);
+      await client.query("insert into cards (company_id, title) values ($1, 'a')", [A]);
+      await client.query('commit');
     } finally {
       client.release();
     }
-    const none = await env.pools.data.query('select * from cards');
-    expect(none.rows).toEqual([]);
+
+    // The row really exists (admin view bypasses RLS).
+    const admin = new pg.Client({ connectionString: adminUrl(env.cfg, env.cfg.dataDb) });
+    await admin.connect();
+    try {
+      expect((await admin.query('select * from cards')).rowCount).toBe(1);
+    } finally {
+      await admin.end();
+    }
+
+    // Single-connection pool forces reuse of the same connection after a transaction.
+    const one = new pg.Pool({
+      connectionString: roleUrl(env.cfg, 'app_data', env.cfg.appDataPassword, env.cfg.dataDb),
+      max: 1,
+    });
+    try {
+      const c = await one.connect();
+      // No setting ever applied on this connection: nothing visible.
+      expect(await count(c)).toBe(0);
+      // Company B sees nothing.
+      await c.query('begin');
+      await c.query("select set_config('app.company_id', $1, true)", [B]);
+      expect(await count(c)).toBe(0);
+      await c.query('commit');
+      // Reused connection after a txn: setting is now an empty string; still nothing, no error.
+      expect(await count(c)).toBe(0);
+      // Company A sees exactly its row.
+      await c.query('begin');
+      await c.query("select set_config('app.company_id', $1, true)", [A]);
+      expect(await count(c)).toBe(1);
+      await c.query('commit');
+      // And back to nothing outside a company transaction.
+      expect(await count(c)).toBe(0);
+      c.release();
+    } finally {
+      await one.end();
+    }
   });
 });
