@@ -2,6 +2,21 @@
 
 Date: 2026-12-15. Status: written for approval, nothing built yet.
 
+## Mission and goal
+
+**Mission.** Help supply-chain companies find where AI automation will pay off, using their own live data, and turn each finding into a clear, evidence-backed roadmap card.
+
+**Goal.** One secure web app where each company connects its own systems (for example HubSpot, Salesforce, others) and gets, for its own business only:
+
+- an AI that investigates every stage of its supply chain, from marketing and sales through quoting, shipping, tracking, fulfilment, trucking and customs, and surfaces bottlenecks and AI use cases with their impact;
+- a roadmap board where every card can be filled in from the company's data (Play) and worked through with a guiding assistant (Chat);
+- numbers the company can trust, because each one traces to a stored query;
+- a guarantee that no company ever sees or mixes with another company's data.
+
+**Success looks like:** a company admin connects their systems, runs discovery, and within one session has a reviewed list of impact-ranked use cases backed by their own figures, with full history of who did what and when.
+
+(Draft wording, written from what you described. Please correct anything that is off.)
+
 ## 1. Intent and why
 
 Turn the AI Automation Roadmap board into a secure multi-company web app on the owner's own AWS server. Each company that signs up connects its own business systems (for example HubSpot, Salesforce, others). An AI agent then does the investigative work for that company:
