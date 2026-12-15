@@ -54,14 +54,23 @@ export function decryptSecret(stored: string, keyB64: string): string {
 }
 
 /** Stores a fresh encrypted secret (enabled stays false until confirmed) and returns it for the setup URI. */
-export async function storeNewSecret(db: Pool, userId: string, keyB64: string): Promise<string> {
+export async function storeNewSecret(db: Pool, userId: string, keyB64: string): Promise<string | null> {
   const secret = generateTotpSecret();
-  await db.query(
+  const r = await db.query(
     `update users set totp_secret = $2, totp_last_step = null, totp_failures = 0, totp_locked_until = null
-     where id = $1`,
+     where id = $1 and not totp_enabled returning id`,
     [userId, encryptSecret(secret, keyB64)],
   );
-  return secret;
+  return r.rowCount ? secret : null;
+}
+
+/** Enables TOTP only if the secret is still exactly the one that was verified and not yet enabled. */
+export async function enableTotpIfUnchanged(db: Pool, userId: string, verifiedCipher: string): Promise<boolean> {
+  const r = await db.query(
+    'update users set totp_enabled = true where id = $1 and not totp_enabled and totp_secret = $2 returning id',
+    [userId, verifiedCipher],
+  );
+  return !!r.rowCount;
 }
 
 /**
@@ -77,14 +86,25 @@ export async function verifyTotpForUser(
   code: string,
   keyB64: string,
 ): Promise<boolean> {
+  return (await verifyTotpReturningCipher(db, clock, userId, code, keyB64)) !== null;
+}
+
+/** Same as verifyTotpForUser; on success returns the stored ciphertext the code was verified against. */
+export async function verifyTotpReturningCipher(
+  db: Pool,
+  clock: Clock,
+  userId: string,
+  code: string,
+  keyB64: string,
+): Promise<string | null> {
   const now = clock.now();
   const r = await db.query<{ totp_secret: string | null; totp_locked_until: Date | null }>(
     'select totp_secret, totp_locked_until from users where id = $1',
     [userId],
   );
   const u = r.rows[0];
-  if (!u?.totp_secret) return false;
-  if (u.totp_locked_until && new Date(u.totp_locked_until).getTime() > now.getTime()) return false;
+  if (!u?.totp_secret) return null;
+  if (u.totp_locked_until && new Date(u.totp_locked_until).getTime() > now.getTime()) return null;
 
   let step: number | null = null;
   try {
@@ -95,12 +115,12 @@ export async function verifyTotpForUser(
   if (step !== null) {
     const ok = await db.query(
       `update users set totp_last_step = $2, totp_failures = 0, totp_locked_until = null
-       where id = $1 and (totp_last_step is null or totp_last_step < $2)
+       where id = $1 and totp_secret = $4 and (totp_last_step is null or totp_last_step < $2)
          and (totp_locked_until is null or totp_locked_until <= $3)
        returning id`,
-      [userId, step, now],
+      [userId, step, now, u.totp_secret],
     );
-    if (ok.rowCount) return true;
+    if (ok.rowCount) return u.totp_secret;
   }
   await db.query(
     `update users set
@@ -109,5 +129,5 @@ export async function verifyTotpForUser(
      where id = $1`,
     [userId, TOTP_FAILURE_CAP, new Date(now.getTime() + TOTP_LOCK_MS)],
   );
-  return false;
+  return null;
 }

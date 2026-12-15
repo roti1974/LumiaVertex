@@ -17,7 +17,7 @@ import {
   revokeSession,
   setSessionCookie,
 } from '../auth/sessions.js';
-import { storeNewSecret, totpUri, verifyTotpForUser } from '../auth/totp.js';
+import { enableTotpIfUnchanged, storeNewSecret, totpUri, verifyTotpForUser, verifyTotpReturningCipher } from '../auth/totp.js';
 import type { Clock } from '../clock.js';
 import type { Pool } from '../db/pools.js';
 import type { Mailer } from '../mail/mailer.js';
@@ -264,6 +264,7 @@ export async function authRoutes(
     }
     if (u.totp_enabled) return reply.code(409).send({ error: 'totp_already_enabled' });
     const secret = await storeNewSecret(db, u.id, totpKey);
+    if (!secret) return reply.code(409).send({ error: 'totp_already_enabled' });
     return { uri: totpUri(secret, u.email) };
   });
 
@@ -290,9 +291,13 @@ export async function authRoutes(
     const u = await userForTotp(userId);
     if (!u || u.status !== 'active' || u.company_status === 'suspended') return fail();
     if (u.totp_enabled) return reply.code(409).send({ error: 'totp_already_enabled' });
-    if (!(await verifyTotpForUser(db, clock, u.id, parsed.data.code, totpKey))) {
+    const verifiedCipher = await verifyTotpReturningCipher(db, clock, u.id, parsed.data.code, totpKey);
+    if (!verifiedCipher) {
       await event(req, 'code_fail', u, u.email);
       return fail();
+    }
+    if (!(await enableTotpIfUnchanged(db, u.id, verifiedCipher))) {
+      return reply.code(409).send({ error: 'totp_already_enabled' });
     }
 
     if (pendingRowId) {
@@ -302,7 +307,6 @@ export async function authRoutes(
       );
       if (!claimed.rowCount) return fail();
     }
-    await db.query('update users set totp_enabled = true where id = $1', [u.id]);
     if (!pendingRowId) return { ok: true };
 
     const { token, session } = await createSession(db, clock, { userId: u.id });

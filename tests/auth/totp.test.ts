@@ -3,7 +3,14 @@ import { generateSync } from 'otplib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { hashPassword } from '../../src/auth/password.js';
 import { CSRF_HEADER, SESSION_COOKIE } from '../../src/auth/sessions.js';
-import { generateTotpSecret, totpUri, verifyTotp } from '../../src/auth/totp.js';
+import {
+  enableTotpIfUnchanged,
+  generateTotpSecret,
+  storeNewSecret,
+  totpUri,
+  verifyTotp,
+  verifyTotpReturningCipher,
+} from '../../src/auth/totp.js';
 import { makeTestEnv, type TestEnv } from '../helpers/testApp.js';
 
 let env: TestEnv;
@@ -189,6 +196,28 @@ describe('member enrolment and login', () => {
     await Promise.all(Array.from({ length: 12 }, () => post('/auth/verify', { pendingId: p.pendingId, code: wrong })));
     const row = (await env.pools.control.query('select attempts from pending_logins where user_id = $1 order by created_at desc limit 1', [u.id])).rows[0];
     expect(row.attempts).toBe(5);
+  });
+});
+
+describe('secret replacement races', () => {
+  it('storeNewSecret leaves an enabled user untouched (SQL-level guard)', async () => {
+    const u = await makeUser();
+    await enableTotp(u.email);
+    const q = () => env.pools.control.query('select totp_secret, totp_last_step, totp_enabled from users where id = $1', [u.id]);
+    const before = (await q()).rows[0];
+    expect(before.totp_last_step).not.toBeNull();
+    expect(await storeNewSecret(env.pools.control, u.id, env.cfg.totpEncKey)).toBeNull();
+    expect((await q()).rows[0]).toEqual(before);
+  });
+
+  it('confirm does not enable when the secret was replaced after the code was verified', async () => {
+    const u = await makeUser();
+    const s1 = (await storeNewSecret(env.pools.control, u.id, env.cfg.totpEncKey))!;
+    const cipher1 = await verifyTotpReturningCipher(env.pools.control, env.clock, u.id, codeNow(s1), env.cfg.totpEncKey);
+    expect(cipher1).not.toBeNull();
+    expect(await storeNewSecret(env.pools.control, u.id, env.cfg.totpEncKey)).not.toBeNull(); // S2
+    expect(await enableTotpIfUnchanged(env.pools.control, u.id, cipher1!)).toBe(false);
+    expect((await env.pools.control.query('select totp_enabled from users where id = $1', [u.id])).rows[0].totp_enabled).toBe(false);
   });
 });
 
