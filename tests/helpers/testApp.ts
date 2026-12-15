@@ -3,9 +3,11 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { migrate } from '../../scripts/migrate.js';
 import { adminUrl, loadConfig, type Config } from '../../src/config.js';
+import type { Clock } from '../../src/clock.js';
 import { createPools, type Pools } from '../../src/db/pools.js';
+import type { MailMessage, Mailer } from '../../src/mail/mailer.js';
 
-export class FakeClock {
+export class FakeClock implements Clock {
   private ms: number;
   constructor(start: Date = new Date('2026-01-01T00:00:00Z')) {
     this.ms = start.getTime();
@@ -18,13 +20,7 @@ export class FakeClock {
   }
 }
 
-export interface MailMessage {
-  to: string;
-  subject: string;
-  text: string;
-}
-
-export class CapturingMailer {
+export class CapturingMailer implements Mailer {
   sent: MailMessage[] = [];
   async send(msg: MailMessage): Promise<void> {
     this.sent.push(msg);
