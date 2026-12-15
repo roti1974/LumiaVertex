@@ -17,6 +17,7 @@ export async function withCompany<T>(
     throw new Error('invalid company id');
   }
   const client = await pool.connect();
+  let destroy = false;
   try {
     await client.query('BEGIN');
     await client.query("select set_config('app.company_id', $1, true)", [companyId]);
@@ -27,10 +28,12 @@ export async function withCompany<T>(
     try {
       await client.query('ROLLBACK');
     } catch {
-      // connection is broken; discard it below
+      // Rollback failed: the connection may still be inside the transaction with the
+      // company set. Tell the pool to destroy it instead of reusing it.
+      destroy = true;
     }
     throw e;
   } finally {
-    client.release();
+    client.release(destroy);
   }
 }

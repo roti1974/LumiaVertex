@@ -64,4 +64,39 @@ describe('withCompany', () => {
   it('bad company id rejected', async () => {
     await expect(withCompany(env.pools.data, 'x', async () => 1)).rejects.toThrow('invalid company id');
   });
+
+  it('destroys the connection when ROLLBACK fails', async () => {
+    const real = new pg.Pool({
+      connectionString: roleUrl(env.cfg, 'app_data', env.cfg.appDataPassword, env.cfg.dataDb),
+      max: 1,
+    });
+    const releaseArgs: unknown[] = [];
+    const wrapped = {
+      connect: async () => {
+        const client = await real.connect();
+        const q = client.query.bind(client) as (...a: unknown[]) => unknown;
+        (client as unknown as { query: unknown }).query = (...a: unknown[]) =>
+          a[0] === 'ROLLBACK' ? Promise.reject(new Error('rollback failed')) : q(...a);
+        const rel = client.release.bind(client);
+        client.release = ((err?: boolean | Error) => {
+          releaseArgs.push(err);
+          rel(err);
+        }) as typeof client.release;
+        return client;
+      },
+    } as unknown as pg.Pool;
+    try {
+      await expect(
+        withCompany(wrapped, A, async () => {
+          throw new Error('boom');
+        }),
+      ).rejects.toThrow('boom');
+      expect(releaseArgs).toHaveLength(1);
+      expect(releaseArgs[0]).toBeTruthy();
+      const r = await real.query('select * from cards');
+      expect(r.rows).toHaveLength(0);
+    } finally {
+      await real.end();
+    }
+  });
 });
