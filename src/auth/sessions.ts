@@ -126,7 +126,7 @@ export function clearSessionCookie(reply: FastifyReply): void {
 const STATE_CHANGING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 function csrfMatches(expected: string, given: unknown): boolean {
-  if (typeof given !== 'string') return false;
+  if (typeof given !== 'string' || expected === '' || given === '') return false;
   const a = Buffer.from(expected);
   const b = Buffer.from(given);
   return a.length === b.length && timingSafeEqual(a, b);

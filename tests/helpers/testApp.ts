@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
-import Fastify, { type FastifyInstance } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { migrate } from '../../scripts/migrate.js';
+import { buildApp } from '../../src/app.js';
 import { adminUrl, loadConfig, type Config } from '../../src/config.js';
 import type { Clock } from '../../src/clock.js';
 import { createPools, type Pools } from '../../src/db/pools.js';
@@ -76,12 +77,14 @@ export async function makeTestEnv(): Promise<TestEnv> {
   }
 
   const pools = createPools(cfg);
-  const app = Fastify();
+  const clock = new FakeClock();
+  const mailer = new CapturingMailer();
+  const app = buildApp({ pools, clock, mailer, config: cfg });
   return {
     cfg,
     pools,
-    clock: new FakeClock(),
-    mailer: new CapturingMailer(),
+    clock,
+    mailer,
     app,
     async close() {
       await app.close();
