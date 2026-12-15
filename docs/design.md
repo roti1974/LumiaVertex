@@ -31,7 +31,7 @@ Why: the company no longer hand-builds its roadmap each quarter. It refreshes fr
 
 ## 2. Users and roles
 
-- **Platform admin** (the owner). Creates companies, invites each company's first admin, sees metadata and usage for all companies. Does not see any company's chat or card content by default (see section 9).
+- **Super admin** (the owner; first account ranvit1974@gmail.com). Sees all companies and all their users, creates companies, invites each company's first admin, can log in to any company on its behalf, and alone manages usage limits per company. Details in section 17.
 - **Company admin.** Invites and removes that company's users, connects and disconnects systems, sees that company's login history and usage, deletes chats.
 - **Member.** Uses the board, Play, Chat and Auto-discovery for their company.
 - No public sign-up. Every account is created by invitation.
@@ -53,7 +53,7 @@ Why: the company no longer hand-builds its roadmap each quarter. It refreshes fr
 - Anthropic's Managed Agents (beta; the Agent SDK was chosen).
 
 **Anti-goals (would make it a failure even if it works)**
-- Any cross-company data visible, even once.
+- Any cross-company data visible to company users, even once. The only exception is the super admin's logged access (section 17).
 - The AI deciding who may see what.
 - A figure shown with no source query.
 - Any action that changes data in a client's system.
@@ -64,7 +64,7 @@ Why: the company no longer hand-builds its roadmap each quarter. It refreshes fr
 - The SDK saves sessions as files on the machine that runs them. A session can only be resumed where its file exists, unless a session store copies it elsewhere.
 - The agent reads untrusted text (emails, notes, transcripts), so prompt injection is assumed. Access limits must hold even if the AI is fooled.
 - Do not use the name "Claude Code" in the product. Use "Powered by Claude" if Claude is named.
-- The company handles its clients' customer data and sends it to Anthropic's API. Terms and a data-processing agreement for clients are needed (legal check, see section 17).
+- The company handles its clients' customer data and sends it to Anthropic's API. Terms and a data-processing agreement for clients are needed (legal check, see section 18).
 
 ## 5. Approaches considered
 
@@ -110,16 +110,17 @@ Isolation is enforced by code, database and credentials. It is never left to the
 
 Saved per company, never shared across companies:
 
-- **Login history:** user, company, time, IP, device, success or failure, code failures, lockouts, logout. Kept 24 months (my call). Visible to that company's admin and to the platform admin.
+- **Login history:** user, company, time, IP, device, success or failure, code failures, lockouts, logout. Kept 24 months (my call). Visible to that company's admin and to the super admin.
 - **Chats:** every message with company, card, thread, author, time, and the queries the AI ran. One session per thread, resumable. Threads belong to a card in a company, are shared with that company's users, and each message is tagged with its author.
 - **Card state:** every edit keeps who, when and what changed. Play and discovery results are drafts until a person accepts them.
 - **Agent runs:** status, duration, tokens and cost, which queries ran.
 - **Deletion:** a company admin can delete a thread, which removes the database copy, the session copies and the stored query results. Company offboarding purges everything.
-- **Support access:** the platform admin sees metadata only. Viewing a company's content requires a time-limited grant from that company's admin, and it is logged (my call).
+- **Super admin access:** the super admin can see all companies and users and can log in to a company on its behalf (section 17). Every such session is logged and shown in that company's login history.
 
 ## 10. Connecting systems
 
-- v1 connectors: Salesforce (OAuth, read-only scopes), HubSpot (OAuth or private app token with read scopes), and "other" through an API key or a remote MCP server address entered by the company admin.
+- v1 connectors: Salesforce (OAuth, read-only scopes) and HubSpot (OAuth or private app token with read scopes).
+- **"Other" systems:** the option is shown on the connections page but greyed out, with the note "Needs super admin approval". A company cannot connect a server address of its own. The super admin approves each new system type before it can be used. This stops anyone pointing the platform at addresses inside the owner's own network.
 - For each connection the admin sees the list of available tools and marks which are allowed. Tools that look like they write are off by default. Only allowed read tools reach the agent.
 - A connection test and status show on the settings page.
 - **System profile:** after connecting, the agent maps the system: which objects and fields exist, how full they are, stage names, picklist values, volumes. It saves only aggregate statistics and a few masked samples, per company, and refreshes on request. Discovery, Play and Chat all read this profile, since no schema is assumed.
@@ -151,9 +152,14 @@ Saved per company, never shared across companies:
 - Output goes to a **review inbox** as draft use-case cards with evidence (numbers with their queries), the impact estimate and its assumptions, and a proposed automation or AI solution with its quantified benefit and the effort and cost to build it. Accepting moves the card to the matching topic lane with a "discovered" badge.
 - "Run all stages" button, with spending caps per run and per company per month.
 
-## 15. Analysis and Excel exports
+## 15. Stored results, masking, analysis and Excel exports
 
 - Each query result the agent runs is stored per company. The agent never receives a shell or file tools.
+- **Retention:** full rows are kept for a default of 30 days (my call for the number), then deleted. Only aggregates remain after that. The company admin can change the number of days (1 to 365, my call).
+- **Masking, on by default:** names, IDs, user names, emails, phone numbers, addresses and any other identifying values are replaced before the data reaches the AI or is stored. The company admin can turn masking off. Turning it off needs a confirmation warning and is logged.
+- Masked values are stable pseudonyms made with a secret key per company (for example `CUST-7F3A`), so the same customer has the same code in HubSpot and Salesforce and joins across systems still work. The server keeps an encrypted code-to-real-value map for the retention period so follow-up lookups by code work, and deletes it with the rows (my call).
+- Free text (notes, email bodies) cannot be masked reliably. With masking on it is redacted by pattern on a best-effort basis, and client terms must say so (my call).
+- With masking on, an export shows the codes, not real names. A company that needs real names in exports turns masking off.
 - **Analysis tool (read-only):** lets the agent join and aggregate the stored results of several systems with SQL, so joins across systems are done by code and not by the model. It can only see that company's stored results.
 - **Export tool (run by the server, not the AI):** the agent asks to export a stored result set as a workbook, naming columns and sheets. The server builds the .xlsx from the stored results and saves it under that company's own storage prefix. The file is logged and shown in the card's history.
 - Every figure in an export traces to a stored query, as everywhere else.
@@ -168,20 +174,36 @@ Saved per company, never shared across companies:
 4. Container per session, before the first outside company. Until then only the owner's own company is a tenant.
 5. Future: the AI twin. A sandbox copy that mimics the company's environment, in which approved solutions are built, tested and visualised. It never writes to production. Needs its own design before any start: which data it copies (masked or synthetic), per-company isolation, and how a tested solution is handed over for the company to deploy itself.
 
-## 17. Needed from the owner
+## 17. Super admin console
+
+The super admin account has its own area, hidden from every company user.
+
+- **See everything:** a list of all companies and all their users, with status, last login, connected systems and usage. Content (cards, chats) is viewable through "log in as" below.
+- **Log in as a company:** the super admin picks a company and starts a session acting as a company admin of that company. The session is time-limited (60 minutes, my call), shows a clear "acting on behalf of" banner, and ends on logout or timeout. Every action is tagged "by super admin on behalf of" in the history, and each session appears in that company's login history so the company can see it. The super admin never gets a user's password or one-time codes, never sees stored connector secrets in clear, and cannot change or delete the audit records.
+- **Usage limits per company (settings visible and editable only by the super admin):**
+  - tokens: a limit per day, per week and per month;
+  - rows: a maximum number of rows returned per query.
+- **How limits work:** the agent runner checks the limits before every run and during it. When a token limit is reached the run stops with a clear message, and the company admin is told. When the row limit cuts a result short, the result is marked "truncated", and any figure built from it is flagged so it is never presented as complete (my call). The super admin is warned at 80% of a limit, and a new company starts from default limits the super admin sets (my call).
+- **Company view of usage:** company admins can see their own usage against the limits, read-only (my call).
+- Because this access exists, client terms must disclose it (section 18).
+
+## 18. Needed from the owner
 
 - An Anthropic API key under the owner's commercial account, plus review of retention and data terms.
 - AWS account details, a domain, and a verified sender address for email.
-- Client terms and a data-processing agreement, checked by a lawyer.
+- Client terms and a data-processing agreement, checked by a lawyer. They must disclose the super admin's ability to log in to a company, and the limits of masking free text.
 - Which "other" systems to support after Salesforce and HubSpot.
 - Confirm retention periods (login history, chats, stored query results).
 - The product name.
 
-## 18. My calls to check
+## 19. My calls to check
 
 - Login history kept 24 months.
 - Chat threads shared within a company, not private per user.
-- Platform admin sees metadata only; content needs the company's grant.
+- Super admin can log in to a company, time-limited, fully logged and visible to the company (section 17).
+- Super admin login uses a stronger second factor than an emailed code (authenticator app or security key), because that account reaches every company. Offered to company admins too. Waiting for your OK.
+- Retention default 30 days; masking on by default with consistent pseudonyms per company.
+- "Other" systems greyed out until the super admin approves them.
 - No web access in data sessions.
 - Numbers without a source query are removed from drafts.
 - System profile stores aggregates and masked samples only.
