@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { rateLimitHook, type IpLimiter } from '../auth/limits.js';
 import { checkPasswordPolicy, hashPassword } from '../auth/password.js';
 import type { Clock } from '../clock.js';
 import type { Config } from '../config.js';
@@ -45,13 +46,21 @@ const acceptBody = z.object({ token: z.string().min(1).max(200), password: z.str
 
 export async function inviteRoutes(
   app: FastifyInstance,
-  opts: { db: Pool; clock: Clock; config: Config },
+  opts: { db: Pool; clock: Clock; config: Config; limiter: IpLimiter },
 ): Promise<void> {
-  const { db, clock } = opts;
+  const { db, clock, limiter } = opts;
+  app.addHook('onRequest', rateLimitHook(limiter, ['/invites/accept']));
 
   app.post('/invites/accept', async (req, reply) => {
     const parsed = acceptBody.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_request' });
+    const tokenHash = hashToken(parsed.data.token);
+    // Cheap token check first, so a bogus or spent token never costs an argon2 hash.
+    const live = await db.query('select 1 from invitations where token_hash = $1 and used_at is null and expires_at > $2', [
+      tokenHash,
+      clock.now(),
+    ]);
+    if (!live.rowCount) return reply.code(410).send({ error: 'invite_invalid' });
     const policy = checkPasswordPolicy(parsed.data.password);
     if (!policy.ok) return reply.code(400).send({ error: 'weak_password', reason: policy.reason });
     const passwordHash = await hashPassword(parsed.data.password);
@@ -64,7 +73,7 @@ export async function inviteRoutes(
         `update invitations set used_at = $2
          where token_hash = $1 and used_at is null and expires_at > $2
          returning id, company_id, email, role, invited_by`,
-        [hashToken(parsed.data.token), now],
+        [tokenHash, now],
       );
       const i = inv.rows[0];
       if (!i) {

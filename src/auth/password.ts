@@ -11,8 +11,11 @@ const common: ReadonlySet<string> = new Set(
     .filter((l) => l !== '' && !l.startsWith('#')),
 );
 
+/** Pinned so a library default change cannot silently weaken new hashes. */
+export const ARGON2_OPTIONS = { type: argon2.argon2id, memoryCost: 65536, timeCost: 3, parallelism: 4 } as const;
+
 export async function hashPassword(pw: string): Promise<string> {
-  return argon2.hash(pw, { type: argon2.argon2id });
+  return argon2.hash(pw, ARGON2_OPTIONS);
 }
 
 export async function verifyPassword(hash: string, pw: string): Promise<boolean> {

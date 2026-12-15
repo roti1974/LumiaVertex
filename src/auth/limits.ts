@@ -1,3 +1,4 @@
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Clock } from '../clock.js';
 
 export interface IpLimiter {
@@ -23,6 +24,20 @@ export function createIpLimiter(clock: Clock, max = 20, windowMs = 60_000): IpLi
       }
       return true;
     },
+  };
+}
+
+/** Per-IP limit on unauthenticated auth endpoints: 20 requests per minute per IP per route. */
+export const AUTH_RATE_LIMIT = { max: 20, windowMs: 60_000 } as const;
+
+/** onRequest hook limiting POSTs to the given routes, keyed by route pattern (not raw URL) and IP. */
+export function rateLimitHook(limiter: IpLimiter, routes: readonly string[]) {
+  const set = new Set(routes);
+  return async (req: FastifyRequest, reply: FastifyReply) => {
+    const route = req.routeOptions.url;
+    if (req.method === 'POST' && route && set.has(route) && !limiter.hit(`${route}|${req.ip}`)) {
+      return reply.code(429).send({ error: 'rate_limited' });
+    }
   };
 }
 

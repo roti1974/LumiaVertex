@@ -6,7 +6,8 @@ import {
   LOCKOUT_DURATION_MS,
   LOCKOUT_FAILURES,
   LOCKOUT_WINDOW_MS,
-  createIpLimiter,
+  rateLimitHook,
+  type IpLimiter,
 } from '../auth/limits.js';
 import { recordLoginEvent, type LoginEventKind } from '../auth/loginHistory.js';
 import { checkPasswordPolicy, hashPassword, verifyPassword } from '../auth/password.js';
@@ -66,10 +67,9 @@ type UserRow = {
 
 export async function authRoutes(
   app: FastifyInstance,
-  opts: { db: Pool; clock: Clock; mailer: Mailer; totpKey: string },
+  opts: { db: Pool; clock: Clock; mailer: Mailer; totpKey: string; limiter: IpLimiter },
 ): Promise<void> {
-  const { db, clock, mailer, totpKey } = opts;
-  const limiter = createIpLimiter(clock, 20, 60_000);
+  const { db, clock, mailer, totpKey, limiter } = opts;
 
   const ctx = (req: FastifyRequest) => ({ ip: req.ip, userAgent: String(req.headers['user-agent'] ?? '') });
   const event = (
@@ -79,17 +79,17 @@ export async function authRoutes(
     email: string,
   ) => recordLoginEvent(db, { userId: u?.id ?? null, companyId: u?.company_id ?? null, email, kind, ...ctx(req) });
 
-  app.addHook('onRequest', async (req, reply) => {
-    const route = req.routeOptions.url;
-    if (req.method === 'POST' && (route === '/auth/login' ||
-        route === '/auth/verify' ||
-        route === '/auth/totp/setup' ||
-        route === '/auth/totp/confirm' ||
-        route === '/auth/reset/start' ||
-        route === '/auth/reset/finish')) {
-      if (!limiter.hit(`${route}|${req.ip}`)) return reply.code(429).send({ error: 'rate_limited' });
-    }
-  });
+  app.addHook(
+    'onRequest',
+    rateLimitHook(limiter, [
+      '/auth/login',
+      '/auth/verify',
+      '/auth/totp/setup',
+      '/auth/totp/confirm',
+      '/auth/reset/start',
+      '/auth/reset/finish',
+    ]),
+  );
 
   async function createPending(userId: string | null, step: 'code' | 'totp' | 'totp_setup'): Promise<string> {
     const id = randomBytes(32).toString('base64url');

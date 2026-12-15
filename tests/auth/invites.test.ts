@@ -24,7 +24,7 @@ afterAll(async () => {
 const db = () => env.pools.control;
 const tokenOf = (link: string) => link.split('/invite/')[1]!;
 const accept = (token: string, password = PW) =>
-  env.app.inject({ method: 'POST', url: '/invites/accept', payload: { token, password } });
+  env.app.inject({ method: 'POST', url: '/invites/accept', remoteAddress: nextIp(), payload: { token, password } });
 
 async function invite(companyId: string | null, email: string, role: 'super_admin' | 'company_admin' | 'member') {
   const { link } = await createInvite(db(), env.clock, {

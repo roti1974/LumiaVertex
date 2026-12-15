@@ -3,6 +3,7 @@ import type { Clock } from './clock.js';
 import type { Config, TrustProxy } from './config.js';
 import type { Pools } from './db/pools.js';
 import { assertMailerAllowed, type Mailer } from './mail/mailer.js';
+import { AUTH_RATE_LIMIT, createIpLimiter } from './auth/limits.js';
 import { sessionPlugin } from './auth/sessions.js';
 import { authRoutes } from './routes/auth.js';
 import { loginAsRoutes } from './console/loginAs.js';
@@ -32,14 +33,17 @@ function trustProxyOption(tp: TrustProxy): false | string[] | ((addr: string, ho
 export function buildApp(deps: AppDeps): FastifyInstance {
   assertMailerAllowed(deps.config, deps.mailer);
   const app = Fastify({ trustProxy: trustProxyOption(deps.config.trustProxy) });
+  // One per-IP limiter for the unauthenticated auth endpoints (keys include the route).
+  const limiter = createIpLimiter(deps.clock, AUTH_RATE_LIMIT.max, AUTH_RATE_LIMIT.windowMs);
   app.register(sessionPlugin, { db: deps.pools.control, clock: deps.clock });
   app.register(authRoutes, {
     db: deps.pools.control,
     clock: deps.clock,
     mailer: deps.mailer,
     totpKey: deps.config.totpEncKey,
+    limiter,
   });
-  app.register(inviteRoutes, { db: deps.pools.control, clock: deps.clock, config: deps.config });
+  app.register(inviteRoutes, { db: deps.pools.control, clock: deps.clock, config: deps.config, limiter });
   app.register(companyRoutes, {
     db: deps.pools.control,
     clock: deps.clock,
