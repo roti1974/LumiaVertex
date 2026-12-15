@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { revokeUserSessions } from '../auth/sessions.js';
+import { clearTotp, inTransaction } from '../auth/totpReset.js';
 import type { Clock } from '../clock.js';
 import type { Config } from '../config.js';
 import type { Pool } from '../db/pools.js';
@@ -105,6 +106,37 @@ export async function companyRoutes(
        values ($1, $2, 'user_removed', $3, $4)`,
       [s.companyId, s.userId, JSON.stringify({ userId: target.id, actingSuperAdminId: s.actingSuperAdminId }), clock.now()],
     );
+    return { ok: true };
+  });
+
+  app.post('/company/users/:id/reset-totp', async (req, reply) => {
+    const s = requireAdmin(req, reply);
+    if (!s) return;
+    const id = uuid.safeParse((req.params as { id: string }).id);
+    if (!id.success) return reply.code(404).send({ error: 'not_found' });
+    const t = await db.query<{ id: string; role: string }>(
+      "select id, role from users where id = $1 and company_id = $2 and status = 'active'",
+      [id.data, s.companyId],
+    );
+    const target = t.rows[0];
+    if (!target) return reply.code(404).send({ error: 'not_found' });
+    if (target.id === s.userId || target.role === 'support') {
+      return reply.code(400).send({ error: 'cannot_reset' });
+    }
+    await inTransaction(db, async (c) => {
+      await clearTotp(c, target.id);
+      await revokeUserSessions(c, target.id);
+      await c.query(
+        `insert into audit_events (company_id, actor_user_id, action, detail, created_at)
+         values ($1, $2, 'totp_reset', $3, $4)`,
+        [
+          s.companyId,
+          s.userId,
+          JSON.stringify({ userId: target.id, via: 'company_admin', actingSuperAdminId: s.actingSuperAdminId }),
+          clock.now(),
+        ],
+      );
+    });
     return { ok: true };
   });
 

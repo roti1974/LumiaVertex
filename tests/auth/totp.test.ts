@@ -63,13 +63,18 @@ async function emailLogin(email: string) {
   return { cookie: v.cookies.find((c) => c.name === SESSION_COOKIE)!.value, csrf: v.json().csrfToken as string };
 }
 const secretOf = (uri: string) => new URL(uri).searchParams.get('secret')!;
+/** The code from the latest authenticator-enrolment email to this address. */
+const enrolCode = (email: string) => {
+  const m = [...env.mailer.sent].reverse().find((x) => x.to === email && /authenticator/i.test(x.subject))!;
+  return /\b(\d{6})\b/.exec(m.text)![1]!;
+};
 
 async function enableTotp(email: string) {
   const s = await emailLogin(email);
   const setup = await post('/auth/totp/setup', {}, s);
   const secret = secretOf(setup.json().uri);
   env.clock.advance(STEP_MS * 3); // keep the enrolment code's step behind the next login's
-  const conf = await post('/auth/totp/confirm', { code: codeNow(secret) }, s);
+  const conf = await post('/auth/totp/confirm', { code: codeNow(secret), emailCode: enrolCode(email) }, s);
   expect(conf.statusCode).toBe(200);
   env.clock.advance(STEP_MS * 3);
   return secret;
@@ -112,10 +117,10 @@ describe('member enrolment and login', () => {
     const s = await emailLogin(u.email);
     expect((await post('/auth/totp/setup', {}, { cookie: s.cookie })).statusCode).toBe(403);
     const secret = secretOf((await post('/auth/totp/setup', {}, s)).json().uri);
-    const bad = await post('/auth/totp/confirm', { code: codeNow(secret) === '000000' ? '111111' : '000000' }, s);
+    const bad = await post('/auth/totp/confirm', { code: codeNow(secret) === '000000' ? '111111' : '000000', emailCode: enrolCode(u.email) }, s);
     expect(bad.statusCode).toBe(401);
     expect((await env.pools.control.query('select totp_enabled from users where id = $1', [u.id])).rows[0].totp_enabled).toBe(false);
-    expect((await post('/auth/totp/confirm', { code: codeNow(secret) }, s)).statusCode).toBe(200);
+    expect((await post('/auth/totp/confirm', { code: codeNow(secret), emailCode: enrolCode(u.email) }, s)).statusCode).toBe(200);
     expect((await env.pools.control.query('select totp_enabled from users where id = $1', [u.id])).rows[0].totp_enabled).toBe(true);
     // once enabled, the secret cannot be replaced by a session alone
     expect((await post('/auth/totp/setup', {}, s)).statusCode).toBe(409);

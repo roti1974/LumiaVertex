@@ -39,6 +39,8 @@ const verifyBody = z.object({
 const confirmBody = z.object({
   pendingId: z.string().min(1).max(200).optional(),
   code: z.string().regex(/^\d{6}$/),
+  /** Required when enabling from a session: the code emailed by /auth/totp/setup. */
+  emailCode: z.string().regex(/^\d{6}$/).optional(),
 });
 const setupBody = z.object({ pendingId: z.string().min(1).max(200).optional() }).default({});
 
@@ -98,10 +100,13 @@ export async function authRoutes(
       subject:
         purpose === 'reset'
           ? 'Password reset paused on your VertexLumia account'
-          : 'Emailed codes paused on your VertexLumia account',
+          : purpose === 'totp_enroll'
+            ? 'Authenticator setup paused on your VertexLumia account'
+            : 'Emailed codes paused on your VertexLumia account',
       text:
         'There have been too many emailed codes or wrong codes on your VertexLumia account in the last 24 hours, ' +
-        `so ${purpose === 'reset' ? 'password reset' : 'emailed codes'} for your account is paused for up to 24 hours. ` +
+        `so ${purpose === 'reset' ? 'password reset' : purpose === 'totp_enroll' ? 'authenticator setup' : 'emailed codes'} ` +
+        'for your account is paused for up to 24 hours. ' +
         'If this was not you, contact your administrator.',
     });
 
@@ -288,8 +293,24 @@ export async function authRoutes(
       return reply.code(401).send({ error: 'unauthenticated' });
     }
     if (u.totp_enabled) return reply.code(409).send({ error: 'totp_already_enabled' });
+    let enrolCode: string | null = null;
+    if (req.session) {
+      // A session alone is not enough to add an authenticator: confirm also needs this emailed code.
+      const issued = await issueEmailCode(db, clock, u.id, 'totp_enroll', lockNotice(u.email, 'totp_enroll'));
+      if (!('code' in issued)) return reply.code(429).send({ error: 'too_many_codes' });
+      enrolCode = issued.code;
+    }
     const secret = await storeNewSecret(db, u.id, totpKey);
     if (!secret) return reply.code(409).send({ error: 'totp_already_enabled' });
+    if (enrolCode) {
+      sendInBackground(mailer, {
+        to: u.email,
+        subject: 'Your VertexLumia authenticator setup code',
+        text:
+          `Your code to add an authenticator app to your VertexLumia account is ${enrolCode}. ` +
+          'It is valid for 10 minutes. If you did not ask for this, contact your administrator.',
+      });
+    }
     return { uri: totpUri(secret, u.email) };
   });
 
@@ -303,6 +324,7 @@ export async function authRoutes(
     let pendingRowId: string | null = null;
     if (req.session) {
       if (req.session.actingSuperAdminId) return reply.code(403).send({ error: 'forbidden' });
+      if (!parsed.data.emailCode) return reply.code(400).send({ error: 'email_code_required' });
       userId = req.session.userId;
     } else if (parsed.data.pendingId) {
       const pending = await reservePending(hashToken(parsed.data.pendingId), now, ['totp_setup']);
@@ -321,9 +343,24 @@ export async function authRoutes(
       await event(req, 'code_fail', u, u.email);
       return fail();
     }
+    if (!pendingRowId) {
+      const emailed = await verifyEmailCode(
+        db, clock, u.id, 'totp_enroll', parsed.data.emailCode!, lockNotice(u.email, 'totp_enroll'),
+      );
+      if (emailed !== 'ok') {
+        await event(req, 'code_fail', u, u.email);
+        return fail();
+      }
+    }
     if (!(await enableTotpIfUnchanged(db, u.id, verifiedCipher))) {
       return reply.code(409).send({ error: 'totp_already_enabled' });
     }
+    await db.query(
+      `insert into audit_events (company_id, actor_user_id, action, detail, created_at)
+       values ($1, $2, 'totp_enabled', $3, $4)`,
+      [u.company_id, u.id, JSON.stringify({ via: pendingRowId ? 'first_sign_in' : 'session' }), now],
+    );
+    req.log.info({ userId: u.id, via: pendingRowId ? 'first_sign_in' : 'session' }, 'totp enabled');
 
     if (pendingRowId) {
       const claimed = await db.query(
