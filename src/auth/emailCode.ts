@@ -15,7 +15,7 @@ function hashCode(salt: string, code: string): Buffer {
 
 /**
  * Issues a 6 digit code, invalidating earlier unused codes of the same purpose.
- * Sends are limited per user (all purposes) within a sliding window.
+ * Sends are limited per user and purpose within a sliding window.
  */
 export async function issueEmailCode(
   db: Pool,
@@ -31,8 +31,8 @@ export async function issueEmailCode(
     await client.query('begin');
     await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`email_code:${userId}`]);
     const recent = await client.query(
-      'select count(*)::int as n from email_codes where user_id = $1 and created_at > $2',
-      [userId, new Date(now.getTime() - SEND_WINDOW_MS)],
+      'select count(*)::int as n from email_codes where user_id = $1 and purpose = $3 and created_at > $2',
+      [userId, new Date(now.getTime() - SEND_WINDOW_MS), purpose],
     );
     if (recent.rows[0].n >= MAX_SENDS) {
       await client.query('rollback');

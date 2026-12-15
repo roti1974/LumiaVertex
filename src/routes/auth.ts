@@ -362,24 +362,35 @@ export async function authRoutes(
     const u = (await db.query<UserRow>(RESET_USER_SQL, [email])).rows[0];
     if (!u || u.status !== 'active' || u.company_status === 'suspended' || !u.password_hash) return fail();
 
-    // Second factor first, so an emailed code cannot be guessed without it.
+    // Emailed code first: TOTP is only checked after a good code, so strangers cannot burn the TOTP failure cap.
+    if ((await verifyEmailCode(db, clock, u.id, 'reset', parsed.data.code)) !== 'ok') return fail();
     if (u.role === 'super_admin' || u.totp_enabled) {
       if (!parsed.data.totp) return fail();
       if (!(await verifyTotpForUser(db, clock, u.id, parsed.data.totp, totpKey))) return fail();
     }
-    if ((await verifyEmailCode(db, clock, u.id, 'reset', parsed.data.code)) !== 'ok') return fail();
 
-    await db.query(
-      'update users set password_hash = $2, failed_attempts = 0, failed_window_start = null, locked_until = null where id = $1',
-      [u.id, await hashPassword(parsed.data.newPassword)],
-    );
-    await revokeUserSessions(db, u.id);
+    const newHash = await hashPassword(parsed.data.newPassword);
+    const client = await db.connect();
+    try {
+      await client.query('begin');
+      await client.query(
+        'update users set password_hash = $2, failed_attempts = 0, failed_window_start = null, locked_until = null where id = $1',
+        [u.id, newHash],
+      );
+      await revokeUserSessions(client, u.id);
+      await client.query(
+        `insert into audit_events (company_id, actor_user_id, action, detail, created_at)
+         values ($1, $2, 'password_reset', null, $3)`,
+        [u.company_id, u.id, clock.now()],
+      );
+      await client.query('commit');
+    } catch (err) {
+      await client.query('rollback').catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
     await event(req, 'password_reset', u, u.email);
-    await db.query(
-      `insert into audit_events (company_id, actor_user_id, action, detail, created_at)
-       values ($1, $2, 'password_reset', null, $3)`,
-      [u.company_id, u.id, clock.now()],
-    );
     return { ok: true };
   });
 

@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { adminUrl } from '../../src/config.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { generateSync } from 'otplib';
 import { hashPassword, verifyPassword } from '../../src/auth/password.js';
@@ -159,17 +161,14 @@ describe('password reset', () => {
   it('super admin reset also requires a valid TOTP; replay is rejected', async () => {
     const u = await makeUser({ role: 'super_admin' });
     await start(u.email);
-    const code = codeFrom(u.email);
-    const missing = await finish({ email: u.email, code, newPassword: NEW_PW });
-    expect(missing.statusCode).toBe(401);
-    expect(missing.json()).toEqual(GENERIC);
-    const wrong = await finish({ email: u.email, code, newPassword: NEW_PW, totp: '000000' });
+    // a good code is spent by a failed second factor; request a new one afterwards
+    const wrong = await finish({ email: u.email, code: codeFrom(u.email), newPassword: NEW_PW, totp: '000000' });
     expect(wrong.statusCode).toBe(401);
     expect(wrong.json()).toEqual(GENERIC);
+    await start(u.email);
     const t = totpNow(u.secret);
-    const ok = await finish({ email: u.email, code, newPassword: NEW_PW, totp: t });
+    const ok = await finish({ email: u.email, code: codeFrom(u.email), newPassword: NEW_PW, totp: t });
     expect(ok.statusCode).toBe(200);
-    // replay of the same TOTP step on a fresh reset
     await start(u.email);
     const replay = await finish({ email: u.email, code: codeFrom(u.email), newPassword: 'yet another long passphrase', totp: t });
     expect(replay.statusCode).toBe(401);
@@ -181,7 +180,8 @@ describe('password reset', () => {
     await start(u.email);
     const code = codeFrom(u.email);
     expect((await finish({ email: u.email, code, newPassword: NEW_PW })).statusCode).toBe(401);
-    expect((await finish({ email: u.email, code, newPassword: NEW_PW, totp: totpNow(u.secret) })).statusCode).toBe(200);
+    await start(u.email);
+    expect((await finish({ email: u.email, code: codeFrom(u.email), newPassword: NEW_PW, totp: totpNow(u.secret) })).statusCode).toBe(200);
   });
 
   it('both routes are per-IP rate limited', async () => {
@@ -192,5 +192,56 @@ describe('password reset', () => {
     let last2 = 0;
     for (let i = 0; i < 21; i++) last2 = (await finish({ email: 'x@acme.test', code: '123456', newPassword: NEW_PW }, '10.9.9.10')).statusCode;
     expect(last2).toBe(429);
+  });
+
+  it('three reset starts do not stop a login code from being issued', async () => {
+    const u = await makeUser();
+    for (let i = 0; i < 3; i++) await start(u.email);
+    const before = env.mailer.sent.length;
+    await login(u.email, PW);
+    expect(env.mailer.sent.length).toBe(before + 1);
+  });
+
+  it('wrong totp values without a valid emailed code do not touch the TOTP failure counter', async () => {
+    const u = await makeUser({ role: 'super_admin' });
+    await start(u.email);
+    const good = codeFrom(u.email);
+    const bad = good === '000000' ? '000001' : '000000';
+    for (let i = 0; i < 8; i++) {
+      expect((await finish({ email: u.email, code: bad, newPassword: NEW_PW, totp: '123456' })).statusCode).toBe(401);
+    }
+    const row = (await env.pools.control.query('select totp_failures, totp_locked_until from users where id = $1', [u.id])).rows[0];
+    expect(row.totp_failures).toBe(0);
+    expect(row.totp_locked_until).toBeNull();
+  });
+
+  it('good code with wrong totp: 401 and the password is unchanged', async () => {
+    const u = await makeUser({ role: 'super_admin' });
+    await start(u.email);
+    const r = await finish({ email: u.email, code: codeFrom(u.email), newPassword: NEW_PW, totp: '000000' });
+    expect(r.statusCode).toBe(401);
+    expect(r.json()).toEqual(GENERIC);
+    const row = (await env.pools.control.query('select password_hash from users where id = $1', [u.id])).rows[0];
+    expect(await verifyPassword(row.password_hash, PW)).toBe(true);
+  });
+
+  it('is atomic: if the audit insert fails, password and sessions are unchanged', async () => {
+    const u = await makeUser();
+    const { token } = await createSession(env.pools.control, env.clock, { userId: u.id });
+    const admin = new pg.Client({ connectionString: adminUrl(env.cfg, env.cfg.controlDb) });
+    await admin.connect();
+    await admin.query(`create function fail_audit() returns trigger language plpgsql as $$ begin raise exception 'boom'; end $$`);
+    await admin.query('create trigger fail_audit_t before insert on audit_events for each row execute function fail_audit()');
+    try {
+      await start(u.email);
+      const r = await finish({ email: u.email, code: codeFrom(u.email), newPassword: NEW_PW });
+      expect(r.statusCode).toBe(500);
+      const row = (await env.pools.control.query('select password_hash from users where id = $1', [u.id])).rows[0];
+      expect(await verifyPassword(row.password_hash, PW)).toBe(true);
+      expect(await getSession(env.pools.control, env.clock, token)).not.toBeNull();
+    } finally {
+      await admin.query('drop trigger fail_audit_t on audit_events');
+      await admin.end();
+    }
   });
 });

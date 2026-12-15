@@ -105,7 +105,7 @@ export async function getSession(db: Pool, clock: Clock, token: string): Promise
   return r.rows[0] ? toSession(r.rows[0]) : null;
 }
 
-export async function revokeUserSessions(db: Pool, userId: string): Promise<void> {
+export async function revokeUserSessions(db: Pick<Pool, 'query'>, userId: string): Promise<void> {
   await db.query('update sessions set revoked_at = now() where user_id = $1 and revoked_at is null', [userId]);
 }
 

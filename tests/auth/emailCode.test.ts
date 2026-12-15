@@ -99,6 +99,15 @@ describe('email codes', () => {
     expect(await issueEmailCode(env.pools.control, env.clock, u, 'login')).toHaveProperty('code');
   });
 
+  it('send cap is per purpose: reset sends do not use up the login budget', async () => {
+    const u = await makeUser();
+    await issue(u, 'reset');
+    await issue(u, 'reset');
+    await issue(u, 'reset');
+    expect(await issueEmailCode(env.pools.control, env.clock, u, 'reset')).toEqual({ error: 'too_many_sends' });
+    expect(await issueEmailCode(env.pools.control, env.clock, u, 'login')).toHaveProperty('code');
+  });
+
   it('a new code invalidates the previous one', async () => {
     const u = await makeUser();
     const first = await issue(u);
