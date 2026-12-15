@@ -6,7 +6,10 @@ import { buildApp } from '../../src/app.js';
 import { adminUrl, loadConfig, type Config } from '../../src/config.js';
 import type { Clock } from '../../src/clock.js';
 import { createPools, type Pools } from '../../src/db/pools.js';
-import type { MailMessage, Mailer } from '../../src/mail/mailer.js';
+import { flushBackgroundMail, type MailMessage, type Mailer } from '../../src/mail/mailer.js';
+
+/** Routes send mail in the background; await this before asserting on mail that a request sent. */
+export const flushMail = (mailer: Mailer): Promise<void> => flushBackgroundMail(mailer);
 
 export class FakeClock implements Clock {
   private ms: number;

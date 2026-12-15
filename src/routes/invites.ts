@@ -15,7 +15,7 @@ export type InviteRole = 'super_admin' | 'company_admin' | 'member';
 
 /** Stores only the token hash; the returned link is the only place the token exists. */
 export async function createInvite(
-  db: Pool,
+  db: Pick<Pool, 'query'>,
   clock: Clock,
   p: {
     companyId: string | null;
@@ -40,6 +40,21 @@ export async function createInvite(
     [p.companyId, p.invitedBy, JSON.stringify({ email, role: p.role, inviteId: r.rows[0]!.id, actingSuperAdminId: p.actingSuperAdminId ?? null }), now],
   );
   return { link: `${p.baseUrl}/invite/${token}`, inviteId: r.rows[0]!.id };
+}
+
+/**
+ * Does the same database work as createInvite and then rolls it back. Used on the silent
+ * anti-discovery path so it costs about the same as a real invitation and leaves nothing behind.
+ */
+export async function rehearseInvite(db: Pool, clock: Clock, p: Parameters<typeof createInvite>[2]): Promise<void> {
+  const client = await db.connect();
+  try {
+    await client.query('begin');
+    await createInvite(client, clock, p);
+  } finally {
+    await client.query('rollback').catch(() => undefined);
+    client.release();
+  }
 }
 
 const acceptBody = z.object({ token: z.string().min(1).max(200), password: z.string().max(1024) });

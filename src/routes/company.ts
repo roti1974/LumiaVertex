@@ -4,8 +4,8 @@ import { revokeUserSessions } from '../auth/sessions.js';
 import type { Clock } from '../clock.js';
 import type { Config } from '../config.js';
 import type { Pool } from '../db/pools.js';
-import type { Mailer } from '../mail/mailer.js';
-import { createInvite } from './invites.js';
+import { sendInBackground, type Mailer } from '../mail/mailer.js';
+import { createInvite, rehearseInvite } from './invites.js';
 
 const inviteBody = z.object({
   email: z.string().trim().toLowerCase().email().max(320),
@@ -61,17 +61,22 @@ export async function companyRoutes(
     const exists = await db.query('select company_id from users where lower(email) = $1', [email]);
     const row = exists.rows[0];
     if (row?.company_id === s.companyId) return reply.code(409).send({ error: 'email_exists' });
-    // An account elsewhere must look like a fresh email: respond the same, send nothing.
-    if (row) return reply.code(201).send({ ok: true });
-    const { link } = await createInvite(db, clock, {
+    const invite = {
       companyId: s.companyId,
       email,
       role,
       invitedBy: s.actingSuperAdminId ? null : s.userId,
       actingSuperAdminId: s.actingSuperAdminId,
       baseUrl: config.appBaseUrl,
-    });
-    await mailer.send({
+    };
+    // An account elsewhere must look like a fresh email: same response, same database work
+    // (rolled back), and no mail.
+    if (row) {
+      await rehearseInvite(db, clock, invite);
+      return reply.code(201).send({ ok: true });
+    }
+    const { link } = await createInvite(db, clock, invite);
+    sendInBackground(mailer, {
       to: email,
       subject: 'You are invited to VertexLumia',
       text: `You have been invited to VertexLumia. Set your password here: ${link}\nThe link works once and expires in 72 hours.`,

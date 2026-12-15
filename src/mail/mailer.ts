@@ -11,6 +11,35 @@ export interface Mailer {
   send(msg: MailMessage): Promise<void>;
 }
 
+const inFlight = new WeakMap<Mailer, Set<Promise<void>>>();
+
+/**
+ * Sends without blocking the request, so a request does the same awaited work whether or not mail
+ * goes out (no timing signal for account discovery) and a slow mail provider cannot stall it.
+ * Failures are logged with the subject only: never the recipient's code, token or link.
+ */
+export function sendInBackground(mailer: Mailer, msg: MailMessage): void {
+  let p: Promise<void>;
+  try {
+    p = Promise.resolve(mailer.send(msg));
+  } catch (err) {
+    p = Promise.reject(err);
+  }
+  const tracked = p
+    .catch((err: unknown) => {
+      console.error(`mail: sending "${msg.subject}" failed: ${(err as Error)?.message ?? String(err)}`);
+    })
+    .finally(() => pending.delete(tracked));
+  const pending = inFlight.get(mailer) ?? new Set<Promise<void>>();
+  inFlight.set(mailer, pending);
+  pending.add(tracked);
+}
+
+/** Waits for the background sends started so far on this mailer (tests and graceful shutdown). */
+export async function flushBackgroundMail(mailer: Mailer): Promise<void> {
+  await Promise.all([...(inFlight.get(mailer) ?? [])]);
+}
+
 /** Development/test mailer: writes the message to stdout instead of sending it. Refused outside dev/test. */
 export class ConsoleMailer implements Mailer {
   async send(msg: MailMessage): Promise<void> {

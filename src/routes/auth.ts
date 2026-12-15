@@ -22,7 +22,7 @@ import {
 import { enableTotpIfUnchanged, storeNewSecret, totpUri, verifyTotpForUser, verifyTotpReturningCipher } from '../auth/totp.js';
 import type { Clock } from '../clock.js';
 import type { Pool } from '../db/pools.js';
-import type { Mailer } from '../mail/mailer.js';
+import { sendInBackground, type Mailer } from '../mail/mailer.js';
 
 const PENDING_TTL_MS = 10 * 60_000;
 const MAX_PENDING_ATTEMPTS = 5;
@@ -120,7 +120,7 @@ export async function authRoutes(
         new Date(now.getTime() + LOCKOUT_DURATION_MS),
       ]);
       await event(req, 'locked', u, u.email);
-      await mailer.send({
+      sendInBackground(mailer, {
         to: u.email,
         subject: 'Your VertexLumia account is temporarily locked',
         text:
@@ -190,7 +190,7 @@ export async function authRoutes(
     }
     const issued = await issueEmailCode(db, clock, u!.id, 'login');
     if ('code' in issued) {
-      await mailer.send({
+      sendInBackground(mailer, {
         to: u!.email,
         subject: 'Your VertexLumia sign-in code',
         text: `Your VertexLumia sign-in code is ${issued.code}. It is valid for 10 minutes.`,
@@ -341,7 +341,7 @@ export async function authRoutes(
     if (u && u.status === 'active' && u.company_status !== 'suspended' && u.password_hash) {
       const issued = await issueEmailCode(db, clock, u.id, 'reset');
       if ('code' in issued) {
-        await mailer.send({
+        sendInBackground(mailer, {
           to: u.email,
           subject: 'Your VertexLumia password reset code',
           text: `Your VertexLumia password reset code is ${issued.code}. It is valid for 10 minutes. If you did not ask for this, ignore this email.`,

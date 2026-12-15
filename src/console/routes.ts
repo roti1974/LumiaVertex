@@ -5,7 +5,7 @@ import type { Config } from '../config.js';
 import { createCompany } from '../companies.js';
 import { encryptSecret } from '../crypto/gcm.js';
 import type { Pool } from '../db/pools.js';
-import type { Mailer } from '../mail/mailer.js';
+import { sendInBackground, type Mailer } from '../mail/mailer.js';
 import { createInvite } from '../routes/invites.js';
 
 /** Console dependencies. `db` is the console_role pool for the control database; there is no data pool here. */
@@ -153,7 +153,7 @@ export async function consoleRoutes(app: FastifyInstance, opts: ConsoleDeps): Pr
       baseUrl: config.appBaseUrl,
     });
     await audit(companyId, req, 'company_created', { name, adminEmail });
-    await mailer.send({
+    sendInBackground(mailer, {
       to: adminEmail,
       subject: 'You are invited to VertexLumia',
       text: `You have been invited to administer ${name} on VertexLumia. Set your password here: ${link}\nThe link works once and expires in 72 hours.`,
