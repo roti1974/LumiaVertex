@@ -10,6 +10,8 @@ const schema = z.object({
   APP_DATA_PASSWORD: z.string().default('app_data_dev'),
   APP_CONTROL_PASSWORD: z.string().default('app_control_dev'),
   CONSOLE_ROLE_PASSWORD: z.string().default('console_role_dev'),
+  APP_BASE_URL: z.string().default('http://localhost:3000'),
+  SUPER_ADMIN_EMAIL: z.string().optional(),
   // 32 bytes, base64. The default is for dev and tests only; set a real key everywhere else.
   TOTP_ENC_KEY: z
     .string()
@@ -28,6 +30,8 @@ export interface Config {
   appControlPassword: string;
   consoleRolePassword: string;
   totpEncKey: string;
+  appBaseUrl: string;
+  superAdminEmail: string | undefined;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -43,6 +47,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     appControlPassword: e.APP_CONTROL_PASSWORD,
     consoleRolePassword: e.CONSOLE_ROLE_PASSWORD,
     totpEncKey: e.TOTP_ENC_KEY,
+    appBaseUrl: e.APP_BASE_URL.replace(/\/+$/, ''),
+    superAdminEmail: e.SUPER_ADMIN_EMAIL?.trim() || undefined,
   };
 }
 

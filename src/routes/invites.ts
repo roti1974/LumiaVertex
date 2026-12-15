@@ -1,0 +1,108 @@
+import { createHash, randomBytes } from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { checkPasswordPolicy, hashPassword } from '../auth/password.js';
+import type { Clock } from '../clock.js';
+import type { Config } from '../config.js';
+import type { Pool } from '../db/pools.js';
+
+export const INVITE_TTL_MS = 72 * 3_600_000;
+
+const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
+
+export type InviteRole = 'super_admin' | 'company_admin' | 'member';
+
+/** Stores only the token hash; the returned link is the only place the token exists. */
+export async function createInvite(
+  db: Pool,
+  clock: Clock,
+  p: {
+    companyId: string | null;
+    email: string;
+    role: InviteRole;
+    invitedBy: string | null;
+    baseUrl: string;
+  },
+): Promise<{ link: string; inviteId: string }> {
+  const token = randomBytes(32).toString('base64url');
+  const now = clock.now();
+  const email = p.email.trim().toLowerCase();
+  const r = await db.query<{ id: string }>(
+    `insert into invitations (company_id, email, role, token_hash, invited_by, expires_at, created_at)
+     values ($1, $2, $3, $4, $5, $6, $7) returning id`,
+    [p.companyId, email, p.role, hashToken(token), p.invitedBy, new Date(now.getTime() + INVITE_TTL_MS), now],
+  );
+  await db.query(
+    `insert into audit_events (company_id, actor_user_id, action, detail, created_at)
+     values ($1, $2, 'invite_created', $3, $4)`,
+    [p.companyId, p.invitedBy, JSON.stringify({ email, role: p.role, inviteId: r.rows[0]!.id }), now],
+  );
+  return { link: `${p.baseUrl}/invite/${token}`, inviteId: r.rows[0]!.id };
+}
+
+const acceptBody = z.object({ token: z.string().min(1).max(200), password: z.string().max(1024) });
+
+export async function inviteRoutes(
+  app: FastifyInstance,
+  opts: { db: Pool; clock: Clock; config: Config },
+): Promise<void> {
+  const { db, clock } = opts;
+
+  app.post('/invites/accept', async (req, reply) => {
+    const parsed = acceptBody.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'invalid_request' });
+    const policy = checkPasswordPolicy(parsed.data.password);
+    if (!policy.ok) return reply.code(400).send({ error: 'weak_password', reason: policy.reason });
+    const passwordHash = await hashPassword(parsed.data.password);
+    const now = clock.now();
+
+    const client = await db.connect();
+    try {
+      await client.query('begin');
+      const inv = await client.query<{ id: string; company_id: string | null; email: string; role: string; invited_by: string | null }>(
+        `update invitations set used_at = $2
+         where token_hash = $1 and used_at is null and expires_at > $2
+         returning id, company_id, email, role, invited_by`,
+        [hashToken(parsed.data.token), now],
+      );
+      const i = inv.rows[0];
+      if (!i) {
+        await client.query('rollback');
+        return reply.code(410).send({ error: 'invite_invalid' });
+      }
+      // Existing account: rollback so the invite stays usable.
+      const exists = await client.query('select 1 from users where lower(email) = $1', [i.email.toLowerCase()]);
+      let userId: string;
+      if (exists.rowCount) {
+        await client.query('rollback');
+        return reply.code(409).send({ error: 'email_exists' });
+      }
+      try {
+        const u = await client.query<{ id: string }>(
+          `insert into users (company_id, email, role, password_hash, created_at)
+           values ($1, $2, $3, $4, $5) returning id`,
+          [i.company_id, i.email.trim().toLowerCase(), i.role, passwordHash, now],
+        );
+        userId = u.rows[0]!.id;
+      } catch (err) {
+        if ((err as { code?: string }).code === '23505') {
+          await client.query('rollback');
+          return reply.code(409).send({ error: 'email_exists' });
+        }
+        throw err;
+      }
+      await client.query(
+        `insert into audit_events (company_id, actor_user_id, action, detail, created_at)
+         values ($1, $2, 'invite_accepted', $3, $4)`,
+        [i.company_id, userId, JSON.stringify({ inviteId: i.id, role: i.role }), now],
+      );
+      await client.query('commit');
+      return { ok: true };
+    } catch (err) {
+      await client.query('rollback').catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  });
+}
