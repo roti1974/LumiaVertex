@@ -6,7 +6,7 @@ import { createCompany } from '../companies.js';
 import { encryptSecret } from '../crypto/gcm.js';
 import type { Pool } from '../db/pools.js';
 import { sendInBackground, type Mailer } from '../mail/mailer.js';
-import { createInvite } from '../routes/invites.js';
+import { createInvite, rehearseInvite } from '../routes/invites.js';
 
 /** Console dependencies. `db` is the console_role pool for the control database; there is no data pool here. */
 export interface ConsoleDeps {
@@ -142,16 +142,24 @@ export async function consoleRoutes(app: FastifyInstance, opts: ConsoleDeps): Pr
     const parsed = createBody.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_request' });
     const { name, adminEmail } = parsed.data;
-    const exists = await db.query('select 1 from users where lower(email) = $1', [adminEmail]);
-    if (exists.rowCount) return reply.code(409).send({ error: 'email_exists' });
+    const exists = await db.query<{ status: string }>('select status from users where lower(email) = $1', [adminEmail]);
+    const found = exists.rows[0];
+    // Only an active account produces 409; a removed account elsewhere takes the silent path below.
+    if (found?.status === 'active') return reply.code(409).send({ error: 'email_exists' });
     const { companyId } = await createCompany(db, clock, { name });
-    const { link } = await createInvite(db, clock, {
+    const invite = {
       companyId,
       email: adminEmail,
-      role: 'company_admin',
+      role: 'company_admin' as const,
       invitedBy: actor(req),
       baseUrl: config.appBaseUrl,
-    });
+    };
+    if (found) {
+      await rehearseInvite(db, clock, invite);
+      await audit(companyId, req, 'company_created', { name, adminEmail });
+      return reply.code(201).send({ companyId });
+    }
+    const { link } = await createInvite(db, clock, invite);
     await audit(companyId, req, 'company_created', { name, adminEmail });
     sendInBackground(mailer, {
       to: adminEmail,

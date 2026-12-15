@@ -59,9 +59,15 @@ export async function companyRoutes(
     const parsed = inviteBody.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_request' });
     const { email, role } = parsed.data;
-    const exists = await db.query('select company_id from users where lower(email) = $1', [email]);
-    const row = exists.rows[0];
-    if (row?.company_id === s.companyId) return reply.code(409).send({ error: 'email_exists' });
+    const exists = await db.query<{ company_id: string | null; status: string }>(
+      'select company_id, status from users where lower(email) = $1',
+      [email],
+    );
+    const found = exists.rows[0];
+    const sameCompany = found?.company_id === s.companyId;
+    if (sameCompany && found.status === 'active') return reply.code(409).send({ error: 'email_exists' });
+    // A removed user of this company may be invited again; accepting reactivates the same account.
+    const row = sameCompany ? undefined : found;
     const invite = {
       companyId: s.companyId,
       email,
@@ -70,7 +76,7 @@ export async function companyRoutes(
       actingSuperAdminId: s.actingSuperAdminId,
       baseUrl: config.appBaseUrl,
     };
-    // An account elsewhere must look like a fresh email: same response, same database work
+    // An account elsewhere (active or removed) must look like a fresh email: same response, same database work
     // (rolled back), and no mail.
     if (row) {
       await rehearseInvite(db, clock, invite);

@@ -95,31 +95,50 @@ export async function inviteRoutes(
         await client.query('rollback');
         return reply.code(410).send({ error: 'invite_invalid' });
       }
-      // Existing account: rollback so the invite stays usable.
-      const exists = await client.query('select 1 from users where lower(email) = $1', [i.email.toLowerCase()]);
+      // Existing account: a removed user of the inviting company is reactivated (same id, new
+      // password, the invited role, authenticator and lockout cleared). Any other existing account:
+      // rollback so the invite stays usable.
+      const exists = await client.query<{ id: string; company_id: string | null; status: string }>(
+        'select id, company_id, status from users where lower(email) = $1 for update',
+        [i.email.toLowerCase()],
+      );
+      const prior = exists.rows[0];
       let userId: string;
-      if (exists.rowCount) {
-        await client.query('rollback');
-        return reply.code(409).send({ error: 'email_exists' });
-      }
-      try {
-        const u = await client.query<{ id: string }>(
-          `insert into users (company_id, email, role, password_hash, created_at)
-           values ($1, $2, $3, $4, $5) returning id`,
-          [i.company_id, i.email.trim().toLowerCase(), i.role, passwordHash, now],
-        );
-        userId = u.rows[0]!.id;
-      } catch (err) {
-        if ((err as { code?: string }).code === '23505') {
+      let reactivated = false;
+      if (prior) {
+        if (prior.status !== 'removed' || prior.company_id !== i.company_id) {
           await client.query('rollback');
           return reply.code(409).send({ error: 'email_exists' });
         }
-        throw err;
+        await client.query(
+          `update users set status = 'active', role = $2, password_hash = $3, totp_secret = null,
+             totp_enabled = false, totp_last_step = null, totp_failures = 0, totp_locked_until = null,
+             failed_attempts = 0, failed_window_start = null, locked_until = null
+           where id = $1`,
+          [prior.id, i.role, passwordHash],
+        );
+        userId = prior.id;
+        reactivated = true;
+      } else {
+        try {
+          const u = await client.query<{ id: string }>(
+            `insert into users (company_id, email, role, password_hash, created_at)
+             values ($1, $2, $3, $4, $5) returning id`,
+            [i.company_id, i.email.trim().toLowerCase(), i.role, passwordHash, now],
+          );
+          userId = u.rows[0]!.id;
+        } catch (err) {
+          if ((err as { code?: string }).code === '23505') {
+            await client.query('rollback');
+            return reply.code(409).send({ error: 'email_exists' });
+          }
+          throw err;
+        }
       }
       await client.query(
         `insert into audit_events (company_id, actor_user_id, action, detail, created_at)
          values ($1, $2, 'invite_accepted', $3, $4)`,
-        [i.company_id, userId, JSON.stringify({ inviteId: i.id, role: i.role }), now],
+        [i.company_id, userId, JSON.stringify({ inviteId: i.id, role: i.role, reactivated }), now],
       );
       await client.query('commit');
       return { ok: true };
