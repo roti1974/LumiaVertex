@@ -1,6 +1,6 @@
 # VertexLumia: design
 
-Date: 2026-12-16. Status: approved by the owner. Phase 0 (foundations) is built and merged; later phases follow their own plans.
+Date: 2026-12-16. Status: approved by the owner. Phase 0 (foundations) is built and merged; phases 1a (screens) and 1b (connections) are built on their branch; later phases follow their own plans.
 
 ## Mission and goal
 

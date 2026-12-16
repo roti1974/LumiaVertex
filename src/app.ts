@@ -8,16 +8,27 @@ import { sessionPlugin } from './auth/sessions.js';
 import { authRoutes } from './routes/auth.js';
 import { loginAsRoutes } from './console/loginAs.js';
 import { consoleRoutes } from './console/routes.js';
+import { defaultCardRoutes } from './console/defaultCards.js';
+import { testApiKeyRoutes, type KeyChecker } from './console/testApiKey.js';
 import { resetTotpRoutes } from './console/resetTotp.js';
+import { approvalRoutes } from './console/approvals.js';
+import { registerStatic } from './http/static.js';
+import { meRoutes } from './routes/me.js';
 import { cardRoutes } from './routes/cards.js';
 import { companyRoutes } from './routes/company.js';
 import { inviteRoutes } from './routes/invites.js';
+import { connectionRoutes } from './routes/connections.js';
+import type { FetchLike } from './connectors/http.js';
 
 export interface AppDeps {
   pools: Pools;
   clock: Clock;
   mailer: Mailer;
   config: Config;
+  /** Tests replace the Anthropic call that checks an API key. */
+  keyChecker?: KeyChecker;
+  /** Tests replace calls to HubSpot, Salesforce and operations servers. */
+  fetch?: FetchLike;
 }
 
 /**
@@ -36,6 +47,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const app = Fastify({ trustProxy: trustProxyOption(deps.config.trustProxy) });
   // One per-IP limiter for the unauthenticated auth endpoints (keys include the route).
   const limiter = createIpLimiter(deps.clock, AUTH_RATE_LIMIT.max, AUTH_RATE_LIMIT.windowMs);
+  registerStatic(app);
   app.register(sessionPlugin, { db: deps.pools.control, clock: deps.clock });
   app.register(authRoutes, {
     db: deps.pools.control,
@@ -51,12 +63,29 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     mailer: deps.mailer,
     config: deps.config,
   });
+  app.register(meRoutes, { control: deps.pools.control });
   app.register(cardRoutes, { data: deps.pools.data, control: deps.pools.control, clock: deps.clock });
+  app.register(connectionRoutes, {
+    data: deps.pools.data,
+    control: deps.pools.control,
+    clock: deps.clock,
+    config: deps.config,
+    fetch: deps.fetch ?? ((url, init) => fetch(url, init)),
+  });
   app.register(consoleRoutes, {
     db: deps.pools.consoleControl,
     clock: deps.clock,
     mailer: deps.mailer,
     config: deps.config,
+  });
+  app.register(defaultCardRoutes, { db: deps.pools.consoleControl, clock: deps.clock });
+  app.register(approvalRoutes, { db: deps.pools.consoleControl, clock: deps.clock });
+  // Separate from consoleRoutes on purpose: it decrypts the API key (server side only) to test it.
+  app.register(testApiKeyRoutes, {
+    control: deps.pools.control,
+    clock: deps.clock,
+    settingsEncKey: deps.config.settingsEncKey,
+    checker: deps.keyChecker,
   });
   app.register(loginAsRoutes, { authDb: deps.pools.control, clock: deps.clock, config: deps.config });
   app.register(resetTotpRoutes, {

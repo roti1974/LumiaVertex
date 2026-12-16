@@ -283,6 +283,13 @@ export async function consoleRoutes(app: FastifyInstance, opts: ConsoleDeps): Pr
     return { ok: true };
   });
 
+  app.get('/console/companies/:id/model', async (req, reply) => {
+    const id = await companyIdParam(req, reply);
+    if (!id) return;
+    const r = await db.query<{ model: string | null }>('select model from company_ai_settings where company_id = $1', [id]);
+    return { model: r.rows[0]?.model ?? null };
+  });
+
   app.put('/console/companies/:id/model', async (req, reply) => {
     const id = await companyIdParam(req, reply);
     if (!id) return;

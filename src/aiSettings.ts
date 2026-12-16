@@ -2,8 +2,8 @@ import { decryptSecret } from './crypto/gcm.js';
 import type { Pool } from './db/pools.js';
 
 /**
- * Settings for the agent runner (later phase). The ONLY place the platform API key is decrypted.
- * Deliberately not imported by any route module. `db` must be the app_control pool.
+ * Settings for the agent runner (later phase). Decrypts the platform API key; the only other place that
+ * does is src/console/testApiKey.ts, which checks the key server side. Not imported by any route module. `db` must be the app_control pool.
  */
 export async function getAiSettingsForCompany(
   db: Pick<Pool, 'query'>,

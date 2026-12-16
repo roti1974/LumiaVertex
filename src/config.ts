@@ -14,6 +14,7 @@ export const DEV_DEFAULTS = {
   CONSOLE_ROLE_PASSWORD: 'console_role_dev',
   TOTP_ENC_KEY: 'ZGV2LW9ubHktdG90cC1lbmMta2V5LTMyLWJ5dGVzISE=',
   SETTINGS_ENC_KEY: 'ZGV2LW9ubHktc2V0dGluZ3Mta2V5LTMyLWJ5dGVzISE=',
+  CONNECTOR_ENC_KEY: 'ZGV2LW9ubHktY29ubmVjdG9yLWtleS0zMi1ieXRlcyE=',
 } as const;
 
 /** Secrets the running server needs. The admin password is checked separately (only scripts need it). */
@@ -23,6 +24,7 @@ const SERVER_SECRETS = [
   'CONSOLE_ROLE_PASSWORD',
   'TOTP_ENC_KEY',
   'SETTINGS_ENC_KEY',
+  'CONNECTOR_ENC_KEY',
 ] as const;
 
 const key32 = (name: string) =>
@@ -77,6 +79,12 @@ const schema = z.object({
   // AES-256-GCM keys, 32 bytes base64 (openssl rand -base64 32).
   TOTP_ENC_KEY: key32('TOTP_ENC_KEY').optional(),
   SETTINGS_ENC_KEY: key32('SETTINGS_ENC_KEY').optional(),
+  // Master key for company connection secrets; each company gets its own key derived from it.
+  CONNECTOR_ENC_KEY: key32('CONNECTOR_ENC_KEY').optional(),
+  // Salesforce connected app (optional; the Salesforce card says "not set up" without it).
+  SALESFORCE_CLIENT_ID: z.string().optional(),
+  SALESFORCE_CLIENT_SECRET: z.string().optional(),
+  SALESFORCE_LOGIN_URL: z.string().optional(),
   // Outgoing mail (Amazon SES v2). Required outside dev/test.
   SES_FROM: z.string().optional(),
   SES_REGION: z.string().optional(),
@@ -97,6 +105,8 @@ export interface Config {
   consoleRolePassword: string;
   totpEncKey: string;
   settingsEncKey: string;
+  connectorEncKey: string;
+  salesforce: { clientId: string; clientSecret: string; loginUrl: string } | null;
   appBaseUrl: string;
   superAdminEmail: string | undefined;
   sesFrom: string | undefined;
@@ -152,6 +162,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     consoleRolePassword: pick('CONSOLE_ROLE_PASSWORD'),
     totpEncKey: pick('TOTP_ENC_KEY'),
     settingsEncKey: pick('SETTINGS_ENC_KEY'),
+    connectorEncKey: pick('CONNECTOR_ENC_KEY'),
+    salesforce:
+      e.SALESFORCE_CLIENT_ID?.trim() && e.SALESFORCE_CLIENT_SECRET?.trim()
+        ? {
+            clientId: e.SALESFORCE_CLIENT_ID.trim(),
+            clientSecret: e.SALESFORCE_CLIENT_SECRET.trim(),
+            loginUrl: (e.SALESFORCE_LOGIN_URL?.trim() || 'https://login.salesforce.com').replace(/\/+$/, ''),
+          }
+        : null,
     appBaseUrl: e.APP_BASE_URL.replace(/\/+$/, ''),
     superAdminEmail: e.SUPER_ADMIN_EMAIL?.trim() || undefined,
     sesFrom: e.SES_FROM?.trim() || undefined,

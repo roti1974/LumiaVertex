@@ -16,6 +16,7 @@ const PROD = {
   CONSOLE_ROLE_PASSWORD: 'real-console-pw',
   TOTP_ENC_KEY: k('t'),
   SETTINGS_ENC_KEY: k('s'),
+  CONNECTOR_ENC_KEY: k('c'),
   SES_FROM: 'no-reply@example.test',
   SES_REGION: 'eu-west-1',
 };
@@ -25,6 +26,7 @@ const SECRETS = [
   'CONSOLE_ROLE_PASSWORD',
   'TOTP_ENC_KEY',
   'SETTINGS_ENC_KEY',
+  'CONNECTOR_ENC_KEY',
 ] as const;
 
 describe('config: APP_ENV', () => {
@@ -141,23 +143,24 @@ describe('mailer selection', () => {
 });
 
 describe('migrate: role passwords', () => {
-  /** Records role DDL; `existing` says which roles pg_roles reports. */
-  function fakeClient(existing: boolean) {
+  /** Records role DDL; `existing` gives the pg_roles attributes reported for every role (null = missing). */
+  function fakeClient(existing: null | { rolsuper: boolean; rolbypassrls: boolean; rolcanlogin: boolean }) {
     const ddl: string[] = [];
     return {
       ddl,
       async query(sql: string, params?: unknown[]) {
         if (sql.startsWith('select quote_literal')) return { rows: [{ l: `'${params![0]}'` }], rowCount: 1 };
-        if (sql.startsWith('select 1 from pg_roles')) return { rows: [], rowCount: existing ? 1 : 0 };
+        if (sql.startsWith('select rolsuper')) return existing ? { rows: [existing], rowCount: 1 } : { rows: [], rowCount: 0 };
         ddl.push(sql);
         return { rows: [], rowCount: 0 };
       },
     };
   }
   const pw = { appDataPassword: 'd', appControlPassword: 'c', consoleRolePassword: 'r' };
+  const ok = { rolsuper: false, rolbypassrls: false, rolcanlogin: true };
 
   it('creates missing roles with their passwords', async () => {
-    const c = fakeClient(false);
+    const c = fakeClient(null);
     await ensureRoles(c as never, pw);
     expect(c.ddl).toEqual([
       "create role app_data login nosuperuser nobypassrls password 'd'",
@@ -166,8 +169,14 @@ describe('migrate: role passwords', () => {
     ]);
   });
 
-  it('does not touch the password of an existing role by default', async () => {
-    const c = fakeClient(true);
+  it('leaves an existing, correctly configured role untouched (works for a non-superuser admin)', async () => {
+    const c = fakeClient(ok);
+    await ensureRoles(c as never, pw);
+    expect(c.ddl).toEqual([]);
+  });
+
+  it('corrects wrong attributes on an existing role without touching its password', async () => {
+    const c = fakeClient({ rolsuper: false, rolbypassrls: true, rolcanlogin: true });
     await ensureRoles(c as never, pw);
     expect(c.ddl).toHaveLength(3);
     for (const s of c.ddl) {
@@ -177,8 +186,12 @@ describe('migrate: role passwords', () => {
   });
 
   it('sets existing role passwords only when asked', async () => {
-    const c = fakeClient(true);
+    const c = fakeClient(ok);
     await ensureRoles(c as never, pw, { setExistingPasswords: true });
-    expect(c.ddl[0]).toBe("alter role app_data login nosuperuser nobypassrls password 'd'");
+    expect(c.ddl).toEqual([
+      "alter role app_data password 'd'",
+      "alter role app_control password 'c'",
+      "alter role console_role password 'r'",
+    ]);
   });
 });

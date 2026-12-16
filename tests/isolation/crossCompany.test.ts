@@ -71,6 +71,8 @@ let globexId: string;
 beforeAll(async () => {
   env = await makeTestEnv();
   await env.app.ready();
+  // These suites assert exact card lists, so new companies start with an empty default set.
+  await env.pools.consoleControl.query('delete from default_cards');
   acmeId = (await createCompany(env.pools.control, env.clock, { name: 'Acme' })).companyId;
   globexId = (await createCompany(env.pools.control, env.clock, { name: 'Globex' })).companyId;
   actors.aAdmin = await seedAndLogin(acmeId, 'company_admin', 'acme.test');
@@ -84,7 +86,7 @@ beforeAll(async () => {
     [actors.bAdmin, 'globex-card-1'],
     [actors.bMember, 'globex-card-2'],
   ] as const) {
-    expect((await call(who, 'POST', '/cards', { title, body: `${title}-body` })).statusCode).toBe(201);
+    expect((await call(who, 'POST', '/cards', { title, lane: 'General', what: `${title}-body` })).statusCode).toBe(201);
   }
 });
 afterAll(async () => {
@@ -111,12 +113,14 @@ describe('cards', () => {
   it('a company id in the request cannot place a card in another company', async () => {
     const r = await call(actors.aMember, 'POST', '/cards', {
       title: 'smuggled',
+      lane: 'General',
       company_id: globexId,
       companyId: globexId,
     });
-    expect(r.statusCode).toBe(201);
+    // Unknown keys are rejected outright, so a company id can never ride along.
+    expect(r.statusCode).toBe(400);
     expect(titles(await call(actors.bAdmin, 'GET', '/cards'))).not.toContain('smuggled');
-    expect(titles(await call(actors.aAdmin, 'GET', '/cards'))).toContain('smuggled');
+    expect(titles(await call(actors.aAdmin, 'GET', '/cards'))).not.toContain('smuggled');
     expect((await call(actors.aAdmin, 'GET', `/cards?companyId=${globexId}`)).body).not.toContain('globex');
   });
 });

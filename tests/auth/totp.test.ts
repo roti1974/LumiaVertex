@@ -103,7 +103,10 @@ describe('member enrolment and login', () => {
     const s = await emailLogin(u.email);
     const r = await post('/auth/totp/setup', {}, s);
     expect(r.statusCode).toBe(200);
-    expect(Object.keys(r.json())).toEqual(['uri']);
+    expect(Object.keys(r.json()).sort()).toEqual(['qrSvg', 'uri']);
+    const svg: string = r.json().qrSvg;
+    expect(svg.trimStart().startsWith('<svg')).toBe(true);
+    expect(svg).not.toMatch(/<script|on\w+=/i);
     const secret = secretOf(r.json().uri);
     const row = (await env.pools.control.query('select totp_secret, totp_enabled from users where id = $1', [u.id])).rows[0];
     expect(row.totp_enabled).toBe(false);
