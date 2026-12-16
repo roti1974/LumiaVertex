@@ -154,6 +154,7 @@ export async function profileSalesforce(
 ): Promise<SystemProfile> {
   const objects: ProfileObject[] = [];
   for (const obj of OBJECTS) {
+    if (sampling?.includeObject && !sampling.includeObject(obj)) continue;
     let d: Describe;
     try {
       d = await sfCall<Describe>(send, app, creds, `/sobjects/${obj}/describe`, onRefresh);

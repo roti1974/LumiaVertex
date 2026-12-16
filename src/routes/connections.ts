@@ -261,9 +261,15 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
     return withLive(s, kind, async ({ row, send }) => {
       const allowed = new Set(row.allowed_tools);
       if (isHostedMcp(row)) return withHostedMcp(s, row, send, (creds) => profileMcp(send, creds, sample, allowed));
-      if (kind === 'hubspot') return profileHubspot(send, secrets<{ token: string }>(row, s.companyId).token, sample);
+      if (kind === 'hubspot') {
+        const scoped = sample && { ...sample, includeObject: (object: string) =>
+          allowed.has(`hubspot_search_${object}`) && (sample.includeObject?.(object) ?? true) };
+        return profileHubspot(send, secrets<{ token: string }>(row, s.companyId).token, scoped);
+      }
       if (kind === 'salesforce') {
-        return profileSalesforce(send, config.salesforce!, secrets<SalesforceCreds>(row, s.companyId), (c) => saveSalesforceCreds(s.companyId, c), sample);
+        const scoped = sample && { ...sample, includeObject: (object: string) =>
+          allowed.has('salesforce_soql_query') && (sample.includeObject?.(object) ?? true) };
+        return profileSalesforce(send, config.salesforce!, secrets<SalesforceCreds>(row, s.companyId), (c) => saveSalesforceCreds(s.companyId, c), scoped);
       }
       const tok = row.secret_enc ? secrets<{ token: string }>(row, s.companyId).token : null;
       return profileMcp(send, { address: row.address!, token: tok }, sample, allowed);

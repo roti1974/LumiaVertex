@@ -27,6 +27,7 @@ type Prop = {
 export async function profileHubspot(send: Send, token: string, sample?: ProfileSample): Promise<SystemProfile> {
   const objects: ProfileObject[] = [];
   for (const obj of OBJECTS) {
+    if (sample?.includeObject && !sample.includeObject(obj)) continue;
     let props: Prop[];
     try {
       props = (await getJson<{ results: Prop[] }>(send, { url: `${HUBSPOT_API}/crm/v3/properties/${obj}`, headers: auth(token) })).results;
