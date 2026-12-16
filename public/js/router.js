@@ -23,6 +23,8 @@ export const ROUTES = [
   { path: '/console/limits', module: './pages/console/defaultLimits.js', access: 'console' },
   { path: '/console/default-cards', module: './pages/console/defaultCards.js', access: 'console' },
   { path: '/console/approvals', module: './pages/console/approvals.js', access: 'console' },
+  { path: '/console/dictionary-templates', module: './pages/console/dictionaries.js', access: 'console' },
+  { path: '/console/companies/:id/connection-dictionaries', module: './pages/console/dictionaries.js', access: 'console' },
 ];
 
 /** Splits a hash like "#/invite/abc?x=1" into a route, its params and its query. */

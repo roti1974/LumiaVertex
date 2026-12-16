@@ -47,7 +47,8 @@ let sa: Who;
 
 beforeAll(async () => {
   env = await makeTestEnv();
-  app = buildApp({ pools: env.pools, clock: env.clock, mailer: env.mailer, config: { ...env.cfg, salesforce: SF }, fetch: fakeFetch });
+  app = buildApp({ pools: env.pools, clock: env.clock, mailer: env.mailer,
+    config: { ...env.cfg, salesforce: SF, hubspotMcp: { clientId: 'hs-client', clientSecret: 'hs-secret' } }, fetch: fakeFetch });
   await app.ready();
   companyA = (await createCompany(env.pools.consoleControl, env.clock, { name: 'Acme' })).companyId;
   companyB = (await createCompany(env.pools.consoleControl, env.clock, { name: 'Globex' })).companyId;
@@ -209,6 +210,38 @@ describe('operations system', () => {
     await call(sa, 'POST', `/console/approvals/${item.id}/reject`, { note: 'Use the main server' });
     expect(await conn(adminA, 'operations')).toMatchObject({ status: 'rejected', approvalNote: 'Use the main server' });
     expect((await conn(adminB, 'operations')).status).toBe('not_connected');
+  });
+});
+
+describe('HubSpot MCP sign-in', () => {
+  it('binds OAuth state to HubSpot and selects read tools on the first check', async () => {
+    const start = await call(adminB, 'POST', '/connections/hubspot/start');
+    expect(start.statusCode).toBe(200);
+    const url = new URL(start.json().url);
+    expect(url.origin).toBe('https://app.hubspot.com');
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+    const state = encodeURIComponent(url.searchParams.get('state')!);
+    const wrong = await app.inject(`/connections/salesforce/callback?code=code&state=${state}`);
+    expect(wrong.headers.location).toContain('salesforce=failed');
+    handler = (endpoint, init) => {
+      if (endpoint === 'https://api.hubspot.com/oauth/v3/token') {
+        expect(new URLSearchParams(String(init.body)).get('code_verifier')).toBeTruthy();
+        return json({ access_token: 'hs-access', refresh_token: 'hs-refresh' });
+      }
+      expect(endpoint).toBe('https://mcp.hubspot.com/');
+      const body = JSON.parse(String(init.body));
+      if (body.method === 'initialize') return json({ jsonrpc: '2.0', id: body.id, result: { serverInfo: { name: 'HubSpot MCP' } } });
+      if (body.method === 'notifications/initialized') return new Response(null, { status: 202 });
+      return json({ jsonrpc: '2.0', id: body.id, result: { tools: [{ name: 'discover_hubspot_schema' }, { name: 'manage_crm_objects' }] } });
+    };
+    const callback = await app.inject(`/connections/hubspot/callback?code=code&state=${state}`);
+    expect(callback.headers.location).toContain('hubspot=finish');
+    expect((await call(adminB, 'POST', '/connections/hubspot/finish', { state: decodeURIComponent(state) })).statusCode).toBe(200);
+    expect((await call(adminB, 'POST', '/connections/hubspot/test')).json()).toMatchObject({ ok: true });
+    expect((await conn(adminB, 'hubspot')).tools).toEqual([
+      expect.objectContaining({ name: 'discover_hubspot_schema', allowed: true }),
+      expect.objectContaining({ name: 'manage_crm_objects', canEnable: true, allowed: false }),
+    ]);
   });
 });
 

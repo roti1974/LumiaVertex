@@ -4,7 +4,7 @@ export const KINDS: readonly ConnectionKind[] = ['hubspot', 'salesforce', 'opera
 export interface ToolInfo {
   name: string;
   description: string;
-  /** Looks like it changes data: shown, never allowed. */
+  /** A tool that may change data and requires explicit support and permission. */
   writeLike: boolean;
 }
 
@@ -18,6 +18,7 @@ export interface ProfileField {
   values?: string[];
   /** Long free text (notes, descriptions, email bodies): cannot be masked reliably. */
   freeText: boolean;
+  references?: string[];
 }
 
 export interface ProfileObject {
@@ -39,6 +40,13 @@ export interface SystemProfile {
 
 export interface TestResult {
   accountLabel: string;
+}
+
+export interface ProfileSample {
+  size: number;
+  includeObject?(object: string): boolean;
+  canRead(object: string, field: Pick<ProfileField, 'name' | 'type' | 'freeText'>): boolean;
+  capture(object: string, fields: string[], records: Array<Record<string, unknown>>): void;
 }
 
 /** Fill rate of each field over sample records, then the records are dropped. */

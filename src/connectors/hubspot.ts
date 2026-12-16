@@ -1,5 +1,5 @@
 import { ConnectorError, getJson, type Send } from './http.js';
-import { fillRates, type ProfileObject, type SystemProfile, type TestResult } from './types.js';
+import { fillRates, type ProfileObject, type ProfileSample, type SystemProfile, type TestResult } from './types.js';
 
 export const HUBSPOT_API = 'https://api.hubapi.com';
 const OBJECTS = ['contacts', 'companies', 'deals', 'tickets'] as const;
@@ -24,7 +24,7 @@ type Prop = {
   options?: Array<{ label?: string; value?: string; hidden?: boolean }>;
 };
 
-export async function profileHubspot(send: Send, token: string): Promise<SystemProfile> {
+export async function profileHubspot(send: Send, token: string, sample?: ProfileSample): Promise<SystemProfile> {
   const objects: ProfileObject[] = [];
   for (const obj of OBJECTS) {
     let props: Prop[];
@@ -36,14 +36,17 @@ export async function profileHubspot(send: Send, token: string): Promise<SystemP
       throw e;
     }
     props = (props ?? []).filter((p) => p && typeof p.name === 'string' && !p.hidden);
-    const names = props.map((p) => p.name);
+    const names = props.filter((p) => !sample || sample.canRead(obj, {
+      name: p.name, type: p.fieldType ?? p.type ?? 'unknown', freeText: FREE_TEXT_TYPES.has(p.fieldType ?? ''),
+    })).map((p) => p.name);
     const search = await getJson<{ total?: number; results?: Array<{ properties?: Record<string, unknown> }> }>(send, {
       url: `${HUBSPOT_API}/crm/v3/objects/${obj}/search`,
       method: 'POST',
       headers: auth(token),
-      body: JSON.stringify({ limit: SAMPLE, properties: names }),
+      body: JSON.stringify({ limit: sample ? (names.length ? sample.size : 1) : SAMPLE, properties: names }),
     });
     const records = (search.results ?? []).map((r) => r.properties ?? {});
+    if (names.length) sample?.capture(obj, names, records);
     const fill = fillRates(records, names);
     const o: ProfileObject = {
       name: obj,

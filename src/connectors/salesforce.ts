@@ -12,11 +12,19 @@ export interface SalesforceApp {
   clientId: string;
   clientSecret: string;
   loginUrl: string;
+  mcpUrl?: string;
 }
 export interface SalesforceCreds {
   accessToken: string;
   refreshToken: string;
   instanceUrl: string;
+  mcpUrl?: string;
+}
+
+export function validSalesforceMcpUrl(value: string): string | null {
+  const url = new URL(value);
+  if (url.origin !== 'https://api.salesforce.com' || url.username || url.password || url.search || url.hash) return null;
+  return /^\/platform\/mcp\/v1\/(?:[a-z0-9-]+\/)*platform\/sobject-(?:reads|all)$/i.test(url.pathname) ? url.href : null;
 }
 
 /** Tokens are only ever sent to a Salesforce host over https. */
@@ -40,7 +48,7 @@ export function authorizeUrl(app: SalesforceApp, p: { state: string; challenge: 
     state: p.state,
     code_challenge: p.challenge,
     code_challenge_method: 'S256',
-    scope: 'api refresh_token',
+    scope: app.mcpUrl ? 'mcp_api refresh_token' : 'api refresh_token',
     prompt: 'login consent',
   });
   return `${app.loginUrl}/services/oauth2/authorize?${q}`;
@@ -73,7 +81,15 @@ export async function exchangeCode(
   });
   const instanceUrl = validInstanceUrl(t.instance_url);
   if (!t.access_token || !t.refresh_token || !instanceUrl) throw new ConnectorError('bad_response');
-  return { accessToken: t.access_token, refreshToken: t.refresh_token, instanceUrl };
+  const mcpUrl = app.mcpUrl && validSalesforceMcpUrl(app.mcpUrl);
+  if (app.mcpUrl && !mcpUrl) throw new ConnectorError('not_configured');
+  return { accessToken: t.access_token, refreshToken: t.refresh_token, instanceUrl, ...(mcpUrl ? { mcpUrl } : {}) };
+}
+
+export async function refreshSalesforceMcp(send: Send, app: SalesforceApp, creds: SalesforceCreds): Promise<SalesforceCreds> {
+  const t = await tokenCall(send, app, { grant_type: 'refresh_token', refresh_token: creds.refreshToken });
+  if (typeof t.access_token !== 'string' || !t.access_token) throw new ConnectorError('auth');
+  return { ...creds, accessToken: t.access_token, refreshToken: t.refresh_token || creds.refreshToken };
 }
 
 /**
@@ -122,7 +138,7 @@ export async function testSalesforce(
 type Describe = {
   label?: string;
   queryable?: boolean;
-  fields?: Array<{ name: string; label?: string; type?: string; picklistValues?: Array<{ label?: string; value?: string; active?: boolean }> }>;
+  fields?: Array<{ name: string; label?: string; type?: string; referenceTo?: string[]; picklistValues?: Array<{ label?: string; value?: string; active?: boolean }> }>;
 };
 
 export async function profileSalesforce(
@@ -130,6 +146,7 @@ export async function profileSalesforce(
   app: SalesforceApp,
   creds: SalesforceCreds,
   onRefresh: (c: SalesforceCreds) => Promise<void>,
+  sampling?: import('./types.js').ProfileSample,
 ): Promise<SystemProfile> {
   const objects: ProfileObject[] = [];
   for (const obj of OBJECTS) {
@@ -142,16 +159,19 @@ export async function profileSalesforce(
     }
     if (d.queryable === false) continue;
     const fields = (d.fields ?? []).filter((f) => f && typeof f.name === 'string');
-    const selectable = fields.filter((f) => !SKIP_TYPES.has(f.type ?? '')).map((f) => f.name);
+    const selectable = fields.filter((f) => /^[a-zA-Z][a-zA-Z0-9_]*$/.test(f.name) && !SKIP_TYPES.has(f.type ?? '') && (
+      !sampling || sampling.canRead(obj, { name: f.name, type: f.type ?? 'unknown', freeText: FREE_TEXT_TYPES.has(f.type ?? '') })
+    )).map((f) => f.name);
     const count = await sfCall<{ totalSize?: number }>(send, app, creds, soql(`SELECT COUNT() FROM ${obj}`), onRefresh);
-    const sample = await sfCall<{ records?: Array<Record<string, unknown>> }>(
+    const sample = selectable.length ? await sfCall<{ records?: Array<Record<string, unknown>> }>(
       send,
       app,
       creds,
-      soql(`SELECT ${selectable.join(', ')} FROM ${obj} ORDER BY LastModifiedDate DESC LIMIT ${SAMPLE}`),
+      soql(`SELECT ${selectable.join(', ')} FROM ${obj} ORDER BY LastModifiedDate DESC LIMIT ${sampling?.size ?? SAMPLE}`),
       onRefresh,
-    );
+    ) : {};
     const records = sample.records ?? [];
+    if (selectable.length) sampling?.capture(obj, selectable, records);
     const fill = fillRates(records, selectable);
     objects.push({
       name: obj,
@@ -166,6 +186,7 @@ export async function profileSalesforce(
           type: f.type ?? 'unknown',
           fill: fill.get(f.name) ?? null,
           ...(values.length ? { values: values.slice(0, 50) } : {}),
+          ...(f.referenceTo?.length ? { references: f.referenceTo } : {}),
           freeText: FREE_TEXT_TYPES.has(f.type ?? ''),
         };
       }),

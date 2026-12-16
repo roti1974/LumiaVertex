@@ -12,22 +12,29 @@ import { takeBudget, usageToday } from '../connectors/budget.js';
 import { HUBSPOT_TOOLS, SALESFORCE_TOOLS } from '../connectors/catalog.js';
 import { ConnectorError, makeSend, type FetchLike, type Send } from '../connectors/http.js';
 import { profileHubspot, testHubspot } from '../connectors/hubspot.js';
+import { exchangeHubspotCode, HUBSPOT_MCP_URL, hubspotAuthorizeUrl, refreshHubspotMcp, type HubSpotMcpCreds } from '../connectors/hubspotOAuth.js';
 import { profileMcp, testMcp, validMcpAddress } from '../connectors/mcp.js';
 import {
   authorizeUrl,
   exchangeCode,
   profileSalesforce,
+  refreshSalesforceMcp,
   testSalesforce,
   type SalesforceCreds,
+  validSalesforceMcpUrl,
 } from '../connectors/salesforce.js';
-import { KINDS, type ConnectionKind, type SystemProfile, type ToolInfo } from '../connectors/types.js';
+import { KINDS, type ConnectionKind, type ProfileSample, type SystemProfile, type ToolInfo } from '../connectors/types.js';
 import { defaultMode, MASK_MODES, type MaskMode } from '../connections/masking.js';
+import { getAiSettingsForCompany } from '../aiSettings.js';
+import { draftDictionary, planDictionaryRead, suggestIndustry, summarizeDictionarySample } from '../connections/dictionaryAi.js';
+import { industryOptions, loadDictionaryTemplates } from '../connections/dictionaryTemplates.js';
 
 type CompanySession = Session & { companyId: string };
 
-const COLUMNS = `kind, address, secret_enc, secret_last4, account_label, tools, allowed_tools, budget_per_minute,
+const COLUMNS = `id, kind, address, secret_enc, secret_last4, account_label, tools, allowed_tools, budget_per_minute,
   budget_per_day, last_test_at, last_test_ok, last_test_message, updated_at`;
 type Row = {
+  id: string;
   kind: ConnectionKind;
   address: string | null;
   secret_enc: string | null;
@@ -61,6 +68,42 @@ const masksBody = z
   })
   .strict();
 const finishBody = z.object({ state: z.string().max(300) }).strict();
+const dictionarySettingsBody = z.object({
+  industry: z.string().trim().min(1).max(100), subIndustry: z.string().trim().min(1).max(100),
+  sampleSize: z.number().int().min(1).max(100),
+}).strict();
+const companyInstructionsBody = z.object({ instructions: z.string().trim().max(8_000) }).strict();
+type DictionarySettings = { industry: string; subIndustry: string; sampleSize: number; instructions: string };
+type MaskOverrides = Map<string, MaskMode>;
+
+async function loadMaskOverrides(client: PoolClient, kind: ConnectionKind): Promise<MaskOverrides> {
+  const { rows } = await client.query<{ object: string; field: string; mode: MaskMode }>(
+    'select object, field, mode from field_masks where kind = $1', [kind],
+  );
+  return new Map(rows.map((r) => [JSON.stringify([r.object, r.field]), r.mode]));
+}
+
+function dictionarySample(size: number, masks: MaskOverrides, selection?: Map<string, Set<string>>) {
+  const samples: Record<string, Array<Record<string, string | number | boolean>>> = Object.create(null);
+  const sampling: ProfileSample = {
+    size,
+    ...(selection ? { includeObject: (object: string) => selection.has(object) } : {}),
+    canRead(object, field) {
+      if (selection && !selection.get(object)?.has(field.name)) return false;
+      const override = masks.get(JSON.stringify([object, field.name]));
+      if (override) return override === 'unmasked';
+      return defaultMode(field) === 'unmasked' && /^(number|int|double|currency|percent|date|datetime|bool|boolean|select|radio|enumeration|picklist|multipicklist)$/i.test(field.type);
+    },
+    capture(object, fields, records) {
+      samples[object] = records.slice(0, size).map((record) => Object.fromEntries(fields.slice(0, 30).flatMap<[string, string | number | boolean]>((field) => {
+        const value = record[field];
+        return typeof value === 'boolean' || typeof value === 'number' ? [[field, value]]
+          : typeof value === 'string' ? [[field, value.slice(0, 100)]] : [];
+      })));
+    },
+  };
+  return { sampling, samples };
+}
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 const b64url = (b: Buffer) => b.toString('base64url');
@@ -82,7 +125,6 @@ export interface ConnectionDeps {
 export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDeps): Promise<void> {
   const { data, control, clock, config } = opts;
   const key = config.connectorEncKey;
-  const redirectUri = `${config.appBaseUrl}/connections/salesforce/callback`;
 
   function requireCompany(req: FastifyRequest, reply: FastifyReply): CompanySession | null {
     const s = req.session;
@@ -147,7 +189,8 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
       accountLabel: row?.account_label ?? null,
       secretLast4: row?.secret_last4 ?? null,
       approvalNote: approval?.status === 'rejected' ? approval.note : null,
-      tools: (row?.tools ?? []).map((t) => ({ ...t, allowed: !t.writeLike && (row?.allowed_tools ?? []).includes(t.name) })),
+      tools: (row?.tools ?? []).map((t) => ({ ...t, ...(t.writeLike && row && supportsWrite(row, t.name) ? { canEnable: true } : {}),
+        allowed: (row?.allowed_tools ?? []).includes(t.name) })),
       budget: {
         perMinute: row?.budget_per_minute ?? 60,
         perDay: row?.budget_per_day ?? 5000,
@@ -155,6 +198,7 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
       },
       lastTest: row?.last_test_at ? { at: row.last_test_at, ok: row.last_test_ok, message: row.last_test_message } : null,
       updatedAt: row?.updated_at ?? null,
+      mcp: Boolean(row && (kind === 'operations' || isHostedMcp(row))),
     };
   }
 
@@ -203,6 +247,7 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
 
   async function runTest(s: CompanySession, kind: ConnectionKind): Promise<{ accountLabel: string; tools?: ToolInfo[] }> {
     return withLive(s, kind, async ({ row, send }) => {
+      if (isHostedMcp(row)) return withHostedMcp(s, row, send, (creds) => testMcp(send, creds));
       if (kind === 'hubspot') return testHubspot(send, secrets<{ token: string }>(row, s.companyId).token);
       if (kind === 'salesforce') {
         return testSalesforce(send, config.salesforce!, secrets<SalesforceCreds>(row, s.companyId), (c) => saveSalesforceCreds(s.companyId, c));
@@ -212,21 +257,256 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
     });
   }
 
-  async function runProfile(s: CompanySession, kind: ConnectionKind): Promise<SystemProfile> {
+  async function runProfile(s: CompanySession, kind: ConnectionKind, sample?: ProfileSample): Promise<SystemProfile> {
     return withLive(s, kind, async ({ row, send }) => {
-      if (kind === 'hubspot') return profileHubspot(send, secrets<{ token: string }>(row, s.companyId).token);
+      const allowed = new Set(row.allowed_tools);
+      if (isHostedMcp(row)) return withHostedMcp(s, row, send, (creds) => profileMcp(send, creds, sample, allowed));
+      if (kind === 'hubspot') return profileHubspot(send, secrets<{ token: string }>(row, s.companyId).token, sample);
       if (kind === 'salesforce') {
-        return profileSalesforce(send, config.salesforce!, secrets<SalesforceCreds>(row, s.companyId), (c) => saveSalesforceCreds(s.companyId, c));
+        return profileSalesforce(send, config.salesforce!, secrets<SalesforceCreds>(row, s.companyId), (c) => saveSalesforceCreds(s.companyId, c), sample);
       }
       const tok = row.secret_enc ? secrets<{ token: string }>(row, s.companyId).token : null;
-      return profileMcp(send, { address: row.address!, token: tok });
+      return profileMcp(send, { address: row.address!, token: tok }, sample, allowed);
     });
+  }
+
+  function isHostedMcp(row: Row): boolean {
+    return (row.kind === 'hubspot' && row.address === HUBSPOT_MCP_URL)
+      || (row.kind === 'salesforce' && Boolean(row.address && validSalesforceMcpUrl(row.address)));
+  }
+
+  function supportsWrite(row: Row, name: string): boolean {
+    return (row.kind === 'hubspot' && row.address === HUBSPOT_MCP_URL && name === 'manage_crm_objects')
+      || (row.kind === 'salesforce' && row.address?.endsWith('/platform/sobject-all') === true
+        && isHostedMcp(row) && /^(create|update)Records?$/i.test(name));
+  }
+
+  async function withHostedMcp<T>(s: CompanySession, row: Row, send: Send, call: (auth: { address: string; token: string }) => Promise<T>) {
+    const address = row.address!;
+    const creds = secrets<HubSpotMcpCreds | SalesforceCreds>(row, s.companyId);
+    try {
+      return await call({ address, token: creds.accessToken });
+    } catch (error) {
+      if (!(error instanceof ConnectorError) || error.code !== 'auth') throw error;
+    }
+    const refreshed = address === HUBSPOT_MCP_URL && config.hubspotMcp
+      ? await refreshHubspotMcp(send, config.hubspotMcp, creds as HubSpotMcpCreds)
+      : row.kind === 'salesforce' && config.salesforce
+        ? await refreshSalesforceMcp(send, config.salesforce, creds as SalesforceCreds)
+        : null;
+    if (!refreshed) throw new ConnectorError('not_configured');
+    await withCompany(data, s.companyId, (client) => client.query('update connections set secret_enc = $1 where id = $2 and secret_enc = $3',
+      [encryptForCompany(JSON.stringify(refreshed), key, s.companyId), row.id, row.secret_enc]));
+    return call({ address, token: refreshed.accessToken });
   }
 
   const fail = (reply: FastifyReply, e: unknown) => {
     if (e instanceof ConnectorError) return reply.code(200).send({ ok: false, code: e.code, message: e.message });
     throw e;
   };
+
+  async function requireNewDictionaryReview(client: PoolClient, kind: ConnectionKind) {
+    await client.query(
+      `update connection_dictionaries set reviewed_at = null, reviewed_by = null, draft = null, drafted_at = null
+       where connection_id = (select id from connections where kind = $1)`, [kind],
+    );
+  }
+
+  async function dictionaryOptions() {
+    const options = new Map(industryOptions.map((entry) => [entry.industry, new Set(entry.subIndustries)]));
+    for (const template of await loadDictionaryTemplates(control)) {
+      const subIndustries = options.get(template.industry) ?? new Set<string>();
+      subIndustries.add(template.subIndustry);
+      options.set(template.industry, subIndustries);
+    }
+    return [...options].map(([industry, subIndustries]) => ({ industry, subIndustries: [...subIndustries] }));
+  }
+
+  const loadDictionarySettings = async (client: PoolClient, connectionId: string) => (
+    await client.query<DictionarySettings>(
+      `select industry, sub_industry as "subIndustry", sample_size as "sampleSize", instructions
+       from connection_dictionary_settings where connection_id = $1`, [connectionId],
+    )
+  ).rows[0] ?? null;
+
+  app.get('/connections/:kind/dictionary-settings', async (req, reply) => {
+    const s = requireCompany(req, reply);
+    if (!s) return reply;
+    const kind = kindOf(req);
+    if (!kind) return reply.code(404).send({ error: 'not_found' });
+    const settings = await withCompany(data, s.companyId, async (client) => {
+      const row = await getRow(client, kind);
+      return row ? loadDictionarySettings(client, row.id) : null;
+    });
+    return { settings, options: await dictionaryOptions() };
+  });
+
+  app.post('/connections/:kind/dictionary-suggest', async (req, reply) => {
+    const s = requireAdmin(req, reply);
+    if (!s) return reply;
+    if (!kindOf(req)) return reply.code(404).send({ error: 'not_found' });
+    const ai = await getAiSettingsForCompany(control, s.companyId, config.settingsEncKey);
+    if (!ai.apiKey) return reply.code(409).send({ error: 'ai_not_configured' });
+    const { rows: [company] } = await control.query<{ name: string }>('select name from companies where id = $1', [s.companyId]);
+    if (!company) return reply.code(404).send({ error: 'not_found' });
+    try {
+      return { suggestion: await suggestIndustry({ apiKey: ai.apiKey, model: ai.model }, company.name, await dictionaryOptions()) };
+    } catch {
+      return reply.code(502).send({ error: 'suggestion_unavailable' });
+    }
+  });
+
+  app.put('/connections/:kind/dictionary-settings', async (req, reply) => {
+    const s = requireAdmin(req, reply);
+    if (!s) return reply;
+    const kind = kindOf(req);
+    const parsed = dictionarySettingsBody.safeParse(req.body);
+    if (!kind) return reply.code(404).send({ error: 'not_found' });
+    if (!parsed.success) return reply.code(400).send({ error: 'invalid_request' });
+    const { industry, subIndustry, sampleSize } = parsed.data;
+    const options = await dictionaryOptions();
+    if (!options.some((o) => o.industry === industry && o.subIndustries.includes(subIndustry))) {
+      return reply.code(400).send({ error: 'invalid_classification' });
+    }
+    return withCompany(data, s.companyId, async (client) => {
+      const row = await getRow(client, kind);
+      if (!row) return reply.code(404).send({ error: 'not_found' });
+      await client.query(
+        `insert into connection_dictionary_settings (company_id, connection_id, industry, sub_industry, sample_size)
+         values ($1, $2, $3, $4, $5) on conflict (company_id, connection_id)
+         do update set industry = excluded.industry, sub_industry = excluded.sub_industry, sample_size = excluded.sample_size`,
+        [s.companyId, row.id, industry, subIndustry, sampleSize],
+      );
+      return { ok: true };
+    });
+  });
+
+  app.put('/connections/:kind/dictionary-instructions', async (req, reply) => {
+    const s = requireCompany(req, reply);
+    if (!s) return reply;
+    const kind = kindOf(req);
+    const parsed = companyInstructionsBody.safeParse(req.body);
+    if (!kind) return reply.code(404).send({ error: 'not_found' });
+    if (!parsed.success) return reply.code(400).send({ error: 'invalid_request' });
+    const saved = await withCompany(data, s.companyId, (client) => client.query(
+      `insert into connection_dictionary_settings (company_id, connection_id, industry, sub_industry, sample_size, instructions)
+       select company_id, id, '', '', 20, $2 from connections where kind = $1
+       on conflict (company_id, connection_id) do update set instructions = excluded.instructions`, [kind, parsed.data.instructions],
+    ));
+    if (!saved.rowCount) return reply.code(404).send({ error: 'not_found' });
+    return { ok: true };
+  });
+
+  app.post('/connections/:kind/dictionary-draft', async (req, reply) => {
+    const s = requireAdmin(req, reply);
+    if (!s) return reply;
+    const kind = kindOf(req);
+    if (!kind) return reply.code(404).send({ error: 'not_found' });
+    const ai = await getAiSettingsForCompany(control, s.companyId, config.settingsEncKey);
+    if (!ai.apiKey) return reply.code(409).send({ error: 'ai_not_configured' });
+    const source = await withCompany(data, s.companyId, async (client) => {
+      const row = await getRow(client, kind);
+      if (!row) return null;
+      const settings = await loadDictionarySettings(client, row.id);
+      if (!settings?.industry || !settings.subIndustry) return null;
+      return { row, settings, masks: await loadMaskOverrides(client, kind) };
+    });
+    if (!source) return reply.code(409).send({ error: 'dictionary_settings_required' });
+    const { industry, subIndustry, sampleSize, instructions } = source.settings;
+    const template = (await loadDictionaryTemplates(control)).find((t) =>
+      t.kind === kind && t.industry === industry && t.subIndustry === subIndustry) ?? null;
+    const { samples, sampling } = dictionarySample(sampleSize, source.masks);
+    let profile: SystemProfile;
+    try {
+      profile = await runProfile(s, kind, sampling);
+    } catch (error) {
+      return fail(reply, error);
+    }
+    // Keep private samples transient and only send selected field values to the model.
+    const modelProfile = { ...profile, objects: profile.objects.map((object) => ({
+      ...object, fields: object.fields.map(({ values, ...field }) => sampling.canRead(object.name, field) && values ? { ...field, values } : field),
+    })) };
+    let draft: string;
+    try {
+      draft = await draftDictionary({ apiKey: ai.apiKey, model: ai.model }, {
+        industry, subIndustry, companyInstructions: instructions, template, profile: modelProfile, samples,
+      });
+    } catch {
+      return reply.code(502).send({ error: 'draft_unavailable' });
+    }
+    const saved = await withCompany(data, s.companyId, async (client) => {
+      const row = await client.query('select id from connections where id = $1 and updated_at = $2 for update', [source.row.id, source.row.updated_at]);
+      const settings = await loadDictionarySettings(client, source.row.id);
+      if (!row.rowCount || JSON.stringify(settings) !== JSON.stringify(source.settings)) return false;
+      await client.query(
+        `insert into connection_dictionaries (company_id, connection_id, industry, sub_industry, dictionary, instructions, draft, drafted_at)
+         values ($1, $2, $3, $4, '', $5, $6, $7) on conflict (company_id, connection_id)
+         do update set draft = excluded.draft, drafted_at = excluded.drafted_at`,
+        [s.companyId, source.row.id, industry, subIndustry, template?.instructions ?? '', draft, clock.now()],
+      );
+      return true;
+    });
+    if (!saved) return reply.code(409).send({ error: 'connection_changed' });
+    return { ok: true };
+  });
+
+  app.post('/connections/:kind/dictionary-analysis', async (req, reply) => {
+    const s = requireAdmin(req, reply);
+    if (!s) return reply;
+    const kind = kindOf(req);
+    const request = z.object({ question: z.string().trim().min(1).max(2000) }).strict().safeParse(req.body);
+    if (!kind) return reply.code(404).send({ error: 'not_found' });
+    if (!request.success) return reply.code(400).send({ error: 'invalid_request' });
+    const { question } = request.data;
+    const ai = await getAiSettingsForCompany(control, s.companyId, config.settingsEncKey);
+    if (!ai.apiKey) return reply.code(409).send({ error: 'ai_not_configured' });
+    const settings = { apiKey: ai.apiKey, model: ai.model };
+    const source = await withCompany(data, s.companyId, async (client) => {
+      const row = await getRow(client, kind);
+      if (!row || !(isHostedMcp(row) || kind === 'operations')) return null;
+      const approved = (await client.query<{ dictionary: string; instructions: string }>(
+        'select dictionary, instructions from connection_dictionaries where connection_id = $1 and reviewed_at is not null', [row.id],
+      )).rows[0];
+      if (!approved) return null;
+      return { row, approved, company: await loadDictionarySettings(client, row.id), masks: await loadMaskOverrides(client, kind) };
+    });
+    if (!source) return reply.code(409).send({ error: 'reviewed_mcp_dictionary_required' });
+    const size = source.company?.sampleSize ?? 20;
+    let schema: SystemProfile;
+    try {
+      schema = await runProfile(s, kind);
+    } catch (error) {
+      return fail(reply, error);
+    }
+    const { sampling: policy } = dictionarySample(size, source.masks);
+    const objects = schema.objects.map((object) => ({ name: object.name,
+      fields: object.fields.filter((field) => policy.canRead(object.name, field)).map((field) => field.name),
+    })).filter((object) => object.fields.length);
+    if (!objects.length) return reply.code(409).send({ error: 'no_sample_schema' });
+    try {
+      const companyInstructions = source.company?.instructions ?? '';
+      const plan = await planDictionaryRead(settings, { question, objects,
+        dictionary: source.approved.dictionary, internalInstructions: source.approved.instructions, companyInstructions });
+      const selection = new Map<string, Set<string>>();
+      for (const item of plan) {
+        const permitted = objects.find((object) => object.name === item.name);
+        if (!permitted || item.fields.some((field) => !permitted.fields.includes(field))) {
+          return reply.code(502).send({ error: 'invalid_read_plan' });
+        }
+        selection.set(item.name, new Set(item.fields));
+      }
+      const { sampling, samples } = dictionarySample(size, source.masks, selection);
+      const evidence = (await runProfile(s, kind, sampling)).objects.filter((object) => selection.has(object.name)).map((object) => ({
+        ...object, fields: object.fields.filter((field) => sampling.canRead(object.name, field)),
+      }));
+      if (!Object.values(samples).some((rows) => rows.length)) return reply.code(409).send({ error: 'no_sample_records' });
+      const answer = await summarizeDictionarySample(settings, { question, companyInstructions, evidence, samples });
+      return { ok: true, answer };
+    } catch (error) {
+      if (error instanceof ConnectorError) return fail(reply, error);
+      return reply.code(502).send({ error: 'analysis_unavailable' });
+    }
+  });
 
   app.get('/connections', async (req, reply) => {
     const s = requireCompany(req, reply);
@@ -236,7 +516,7 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
       for (const k of KINDS) out.push(await publicView(c, s, k, await getRow(c, k)));
       return out;
     });
-    return { connections, salesforceAvailable: config.salesforce !== null, canEdit: s.role === 'company_admin' };
+    return { connections, salesforceAvailable: config.salesforce !== null, hubspotOAuthAvailable: Boolean(config.hubspotMcp), canEdit: s.role === 'company_admin' };
   });
 
   app.put('/connections/hubspot', async (req, reply) => {
@@ -250,11 +530,12 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
       await c.query(
         `insert into connections (company_id, kind, secret_enc, secret_last4, tools, allowed_tools, created_at, updated_at, updated_by)
          values ($1, 'hubspot', $2, $3, $4, $5, $6, $6, $7)
-         on conflict (company_id, kind) do update set secret_enc = excluded.secret_enc, secret_last4 = excluded.secret_last4,
-           tools = excluded.tools, account_label = null, last_test_at = null, last_test_ok = null, last_test_message = null,
+         on conflict (company_id, kind) do update set address = null, secret_enc = excluded.secret_enc, secret_last4 = excluded.secret_last4,
+           tools = excluded.tools, allowed_tools = excluded.allowed_tools, account_label = null, last_test_at = null, last_test_ok = null, last_test_message = null,
            updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
         [s.companyId, enc, last4(p.data.token), JSON.stringify(HUBSPOT_TOOLS), HUBSPOT_TOOLS.map((t) => t.name), now, s.userId],
       );
+      await requireNewDictionaryReview(c, 'hubspot');
       await record(c, s, 'hubspot', 'credentials_saved');
     });
     return { ok: true };
@@ -285,6 +566,7 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
         [s.companyId, address, secretEnc, secretLast4, now, s.userId],
       );
       if (changed || p.data.token !== undefined) {
+        await requireNewDictionaryReview(c, 'operations');
         await c.query(
           `update connections set last_test_at = null, last_test_ok = null, last_test_message = null, account_label = null
            ${changed ? `, tools = '[]'::jsonb, allowed_tools = '{}'` : ''} where kind = 'operations'`,
@@ -335,11 +617,16 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
         [clock.now(), result.ok, result.message, result.accountLabel ?? null, kind],
       );
       if (result.tools) {
-        // Keep earlier choices for tools still offered; new tools start off.
+        const row = await getRow(c, kind);
+        if (!row) return;
+        const enabled = result.tools.filter((t) => !t.writeLike || supportsWrite(row, t.name)).map((t) => t.name);
+        const defaults = result.tools.filter((t) => !t.writeLike).map((t) => t.name);
+        // Select reads for a newly connected hosted server and preserve explicit choices on later checks.
         await c.query(
           `update connections set tools = $1,
-             allowed_tools = array(select unnest(allowed_tools) intersect select unnest($2::text[])) where kind = $3`,
-          [JSON.stringify(result.tools), result.tools.filter((t) => !t.writeLike).map((t) => t.name), kind],
+             allowed_tools = case when $4 and tools = '[]'::jsonb then $5::text[]
+               else array(select unnest(allowed_tools) intersect select unnest($2::text[])) end where kind = $3`,
+          [JSON.stringify(result.tools), enabled, kind, isHostedMcp(row), defaults],
         );
       }
       await record(c, s, kind, 'tested', { ok: result.ok });
@@ -359,7 +646,7 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
       if (!row) return reply.code(404).send({ error: 'not_found' });
       const offered = new Map(row.tools.map((t) => [t.name, t]));
       const allowed = [...new Set(p.data.allowed)];
-      if (allowed.some((n) => !offered.has(n) || offered.get(n)!.writeLike)) {
+      if (allowed.some((n) => !offered.has(n) || (offered.get(n)!.writeLike && !supportsWrite(row, n)))) {
         return reply.code(400).send({ error: 'tool_not_allowed' });
       }
       await c.query('update connections set allowed_tools = $1, updated_at = $2, updated_by = $3 where kind = $4', [
@@ -520,97 +807,107 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
     });
   });
 
-  // ---- Salesforce sign-in ----
+  // ---- OAuth sign-in ----
+  for (const provider of ['salesforce', 'hubspot'] as const) {
+    const startPath = `/connections/${provider}`;
+    const redirectUri = `${config.appBaseUrl}${startPath}/callback`;
+    const available = () => provider === 'salesforce' ? config.salesforce : config.hubspotMcp;
 
-  app.post('/connections/salesforce/start', async (req, reply) => {
-    const s = requireAdmin(req, reply);
-    if (!s) return reply;
-    if (!config.salesforce) return reply.code(409).send({ error: 'not_configured' });
-    const state = `${s.companyId}.${b64url(randomBytes(32))}`;
-    const verifier = b64url(randomBytes(48));
-    const challenge = b64url(createHash('sha256').update(verifier).digest());
-    const now = clock.now();
-    await withCompany(data, s.companyId, (c) =>
-      c.query(
-        `insert into oauth_pending (state_hash, company_id, user_id, session_id, verifier_enc, created_at, expires_at)
-         values ($1, $2, $3, $4, $5, $6, $7)`,
-        [sha256(state), s.companyId, s.userId, s.id, encryptForCompany(verifier, key, s.companyId), now, new Date(now.getTime() + STATE_TTL_MS)],
-      ),
-    );
-    return { url: authorizeUrl(config.salesforce, { state, challenge, redirectUri }) };
-  });
-
-  // Salesforce sends the browser back here. SameSite-strict cookies are not sent on that return, so this step
-  // only swaps the code for tokens and parks them; the signed-in user confirms from the app (POST .../finish).
-  app.get('/connections/salesforce/callback', async (req, reply) => {
-    const q = req.query as { code?: unknown; state?: unknown; error?: unknown };
-    const failed = () => reply.redirect('/#/connections?salesforce=failed', 303);
-    if (typeof q.state !== 'string' || typeof q.code !== 'string' || q.state.length > 300 || q.code.length > 2000) return failed();
-    const companyId = q.state.split('.')[0] ?? '';
-    if (!UUID_RE.test(companyId) || !config.salesforce) return failed();
-    const sf = config.salesforce;
-    const stateHash = sha256(q.state);
-    const now = clock.now();
-    const pending = await withCompany(data, companyId, async (c) =>
-      (
-        await c.query<{ verifier_enc: string }>(
-          `update oauth_pending set used_at = $2 where state_hash = $1 and used_at is null and token_enc is null and expires_at > $2
-           returning verifier_enc`,
-          [stateHash, now],
-        )
-      ).rows[0],
-    );
-    if (!pending) return failed();
-    let creds: SalesforceCreds;
-    try {
-      const row = await withCompany(data, companyId, (c) => getRow(c, 'salesforce'));
-      creds = await exchangeCode(senderFor(companyId, 'salesforce', row), sf, {
-        code: q.code,
-        verifier: decryptForCompany(pending.verifier_enc, key, companyId),
-        redirectUri,
-      });
-    } catch (e) {
-      if (e instanceof ConnectorError) return failed();
-      throw e;
-    }
-    await withCompany(data, companyId, (c) =>
-      c.query(`update oauth_pending set token_enc = $2, address = $3, used_at = null where state_hash = $1`, [
-        stateHash,
-        encryptForCompany(JSON.stringify(creds), key, companyId),
-        creds.instanceUrl,
-      ]),
-    );
-    return reply.redirect(`/#/connections?salesforce=finish&state=${encodeURIComponent(q.state)}`, 303);
-  });
-
-  app.post('/connections/salesforce/finish', async (req, reply) => {
-    const s = requireAdmin(req, reply);
-    if (!s) return reply;
-    const p = finishBody.safeParse(req.body);
-    if (!p.success) return reply.code(400).send({ error: 'invalid_request' });
-    const now = clock.now();
-    const done = await withCompany(data, s.companyId, async (c) => {
-      const r = await c.query<{ token_enc: string; address: string }>(
-        `update oauth_pending set used_at = $5 where state_hash = $1 and user_id = $2 and session_id = $3 and company_id = $4
-           and used_at is null and token_enc is not null and expires_at > $5
-         returning token_enc, address`,
-        [sha256(p.data.state), s.userId, s.id, s.companyId, now],
+    app.post(`${startPath}/start`, async (req, reply) => {
+      const s = requireAdmin(req, reply);
+      if (!s) return reply;
+      if (!available()) return reply.code(409).send({ error: 'not_configured' });
+      const state = `${s.companyId}.${b64url(randomBytes(32))}`;
+      const verifier = b64url(randomBytes(48));
+      const challenge = b64url(createHash('sha256').update(verifier).digest());
+      const now = clock.now();
+      await withCompany(data, s.companyId, (c) =>
+        c.query(
+          `insert into oauth_pending (state_hash, company_id, user_id, session_id, verifier_enc, created_at, expires_at, provider)
+           values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [sha256(state), s.companyId, s.userId, s.id, encryptForCompany(verifier, key, s.companyId), now, new Date(now.getTime() + STATE_TTL_MS), provider],
+        ),
       );
-      const t = r.rows[0];
-      if (!t) return false;
-      await c.query(`delete from oauth_pending where expires_at < $1`, [now]);
-      await c.query(
-        `insert into connections (company_id, kind, address, secret_enc, secret_last4, tools, allowed_tools, created_at, updated_at, updated_by)
-         values ($1, 'salesforce', $2, $3, null, $4, $5, $6, $6, $7)
-         on conflict (company_id, kind) do update set address = excluded.address, secret_enc = excluded.secret_enc,
-           tools = excluded.tools, account_label = null, last_test_at = null, last_test_ok = null, last_test_message = null,
-           updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-        [s.companyId, t.address, t.token_enc, JSON.stringify(SALESFORCE_TOOLS), SALESFORCE_TOOLS.map((x) => x.name), now, s.userId],
-      );
-      await record(c, s, 'salesforce', 'signed_in', { instance: t.address });
-      return true;
+      const params = { state, challenge, redirectUri };
+      return { url: provider === 'salesforce' ? authorizeUrl(config.salesforce!, params) : hubspotAuthorizeUrl(config.hubspotMcp!, params) };
     });
-    if (!done) return reply.code(400).send({ error: 'invalid_state' });
-    return { ok: true };
-  });
+
+    // The provider sends the browser back here. SameSite-strict cookies are not sent on that return, so this step
+    // only swaps the code for tokens and parks them; the signed-in user confirms from the app (POST .../finish).
+    app.get(`${startPath}/callback`, async (req, reply) => {
+      const q = req.query as { code?: unknown; state?: unknown; error?: unknown };
+      const failed = () => reply.redirect(`/#/connections?${provider}=failed`, 303);
+      if (typeof q.state !== 'string' || typeof q.code !== 'string' || q.state.length > 300 || q.code.length > 2000) return failed();
+      const companyId = q.state.split('.')[0] ?? '';
+      if (!UUID_RE.test(companyId) || !available()) return failed();
+      const stateHash = sha256(q.state);
+      const now = clock.now();
+      const pending = await withCompany(data, companyId, async (c) =>
+        (
+          await c.query<{ verifier_enc: string }>(
+            `update oauth_pending set used_at = $2 where state_hash = $1 and used_at is null and token_enc is null and expires_at > $2 and provider = $3
+             returning verifier_enc`,
+            [stateHash, now, provider],
+          )
+        ).rows[0],
+      );
+      if (!pending) return failed();
+      let creds: SalesforceCreds | HubSpotMcpCreds;
+      try {
+        const row = await withCompany(data, companyId, (c) => getRow(c, provider));
+        const sender = senderFor(companyId, provider, row);
+        const params = {
+          code: q.code,
+          verifier: decryptForCompany(pending.verifier_enc, key, companyId),
+          redirectUri,
+        };
+        creds = provider === 'salesforce'
+          ? await exchangeCode(sender, config.salesforce!, params) : await exchangeHubspotCode(sender, config.hubspotMcp!, params);
+      } catch (e) {
+        if (e instanceof ConnectorError) return failed();
+        throw e;
+      }
+      await withCompany(data, companyId, (c) =>
+        c.query(`update oauth_pending set token_enc = $2, address = $3, used_at = null where state_hash = $1`, [
+          stateHash,
+          encryptForCompany(JSON.stringify(creds), key, companyId),
+          'mcpUrl' in creds && creds.mcpUrl ? creds.mcpUrl : creds.instanceUrl,
+        ]),
+      );
+      return reply.redirect(`/#/connections?${provider}=finish&state=${encodeURIComponent(q.state)}`, 303);
+    });
+
+    app.post(`${startPath}/finish`, async (req, reply) => {
+      const s = requireAdmin(req, reply);
+      if (!s) return reply;
+      const p = finishBody.safeParse(req.body);
+      if (!p.success) return reply.code(400).send({ error: 'invalid_request' });
+      const now = clock.now();
+      const done = await withCompany(data, s.companyId, async (c) => {
+        const r = await c.query<{ token_enc: string; address: string }>(
+          `update oauth_pending set used_at = $5 where state_hash = $1 and user_id = $2 and session_id = $3 and company_id = $4
+             and used_at is null and token_enc is not null and expires_at > $5 and provider = $6
+           returning token_enc, address`,
+          [sha256(p.data.state), s.userId, s.id, s.companyId, now, provider],
+        );
+        const t = r.rows[0];
+        if (!t) return false;
+        const tools = provider === 'salesforce' && !validSalesforceMcpUrl(t.address) ? SALESFORCE_TOOLS : [];
+        await c.query(`delete from oauth_pending where expires_at < $1`, [now]);
+        await c.query(
+          `insert into connections (company_id, kind, address, secret_enc, secret_last4, tools, allowed_tools, created_at, updated_at, updated_by)
+           values ($1, $8, $2, $3, null, $4, $5, $6, $6, $7)
+           on conflict (company_id, kind) do update set address = excluded.address, secret_enc = excluded.secret_enc, secret_last4 = null,
+             tools = excluded.tools, allowed_tools = excluded.allowed_tools, account_label = null, last_test_at = null, last_test_ok = null, last_test_message = null,
+             updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+          [s.companyId, t.address, t.token_enc, JSON.stringify(tools), tools.map((x) => x.name), now, s.userId, provider],
+        );
+        await requireNewDictionaryReview(c, provider);
+        await record(c, s, provider, 'signed_in', { instance: t.address });
+        return true;
+      });
+      if (!done) return reply.code(400).send({ error: 'invalid_state' });
+      return { ok: true };
+    });
+  }
 }

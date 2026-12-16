@@ -33,22 +33,23 @@ export async function render(root, ctx) {
   const list = el('div', { class: 'connections' });
   root.append(
     el('h1', {}, 'Connections'),
-    el('p', { class: 'hint' }, 'Connect the systems your company uses: none, one or several. The AI only ever reads from them, through the tools you allow, within the request budget you set.'),
+    el('p', { class: 'hint' }, 'Choose which tools the app may use for each connection. Write access starts disabled.'),
     msg.node,
     list,
   );
 
-  // Back from Salesforce sign-in.
   const q = ctx.query || {};
-  if (q.salesforce === 'failed') msg.show('Salesforce sign-in did not complete. Try Connect again.');
-  if (q.salesforce === 'finish' && q.state) {
+  const returning = ['salesforce', 'hubspot'].find((kind) => q[kind]);
+  if (returning && q[returning] === 'failed') msg.show(`${SYSTEMS[returning].name} sign-in did not complete. Try Connect again.`);
+  if (returning && q[returning] === 'finish' && q.state) {
     history.replaceState(null, '', '#/connections');
     try {
-      await api('POST', '/connections/salesforce/finish', { state: q.state });
-      await api('POST', '/connections/salesforce/test', {});
-      msg.show('Salesforce connected.', 'notice');
+      await api('POST', `/connections/${returning}/finish`, { state: q.state });
+      const check = await api('POST', `/connections/${returning}/test`, {});
+      if (check.ok) msg.show(`${SYSTEMS[returning].name} connected.`, 'notice');
+      else msg.show(`Connection saved. ${check.message}`);
     } catch {
-      msg.show('Salesforce sign-in could not be finished. Try Connect again from this page.');
+      msg.show(`${SYSTEMS[returning].name} sign-in could not be finished. Try Connect again from this page.`);
     }
   }
 
@@ -122,6 +123,9 @@ export async function render(root, ctx) {
   }
 
   function setupForm(c) {
+    if (c.kind === 'hubspot' && data.hubspotOAuthAvailable) {
+      return el('button', { type: 'button', class: 'primary', onclick: () => connectOAuth('hubspot') }, 'Connect with HubSpot');
+    }
     if (c.kind === 'hubspot') {
       const tok = el('input', { name: 'token', type: 'password', autocomplete: 'off', minlength: '8', required: true });
       return el('form', {
@@ -146,11 +150,7 @@ export async function render(root, ctx) {
         el('button', {
           type: 'button',
           class: 'primary',
-          onclick: () => act(async () => {
-            const r = await api('POST', '/connections/salesforce/start', {});
-            window.location.assign(r.url);
-            return null;
-          }),
+          onclick: () => connectOAuth('salesforce'),
         }, c.status === 'not_connected' ? 'Connect with Salesforce' : 'Sign in to Salesforce again'),
         el('span', { class: 'hint' }, 'You sign in on Salesforce and come back here.'));
     }
@@ -173,10 +173,121 @@ export async function render(root, ctx) {
     el('button', { type: 'submit', class: 'primary' }, 'Save'));
   }
 
+  function connectOAuth(kind) {
+    return act(async () => {
+      const result = await api('POST', `/connections/${kind}/start`, {});
+      window.location.assign(result.url);
+      return null;
+    });
+  }
+
   function details(c) {
     const d = el('details', { class: 'conn-details' }, el('summary', {}, 'Tools, budget, system profile and masking'));
     d.append(toolsPanel(c), budgetPanel(c), profilePanel(c));
-    return d;
+    return el('div', {}, dictionarySettings(c), d);
+  }
+
+  function dictionarySettings(c) {
+    const panel = el('details', { class: 'conn-details' }, el('summary', {}, 'Industry, sampling and company instructions'));
+    const content = el('div');
+    const notice = messageBox();
+    panel.append(content, notice.node);
+    panel.addEventListener('toggle', function load() {
+      if (!panel.open) return;
+      panel.removeEventListener('toggle', load);
+      populate().catch(() => notice.show('Could not load connection settings.'));
+    });
+    const path = `/connections/${c.kind}/dictionary`;
+
+    async function populate() {
+      const { settings, options } = await api('GET', `${path}-settings`);
+      const notes = el('textarea', { rows: 4, maxlength: 8000 }, settings?.instructions ?? '');
+      const companyForm = el('form', { class: 'stack', onsubmit: async (event) => {
+        event.preventDefault();
+        await run(async () => {
+          await api('PUT', `${path}-instructions`, { instructions: notes.value });
+          return 'Company instructions saved.';
+        });
+      } }, field('Company instructions', notes, 'Add business rules and context for this connection.'),
+      el('button', { type: 'submit' }, 'Save company instructions'));
+      if (!data.canEdit) {
+        content.append(companyForm);
+        return;
+      }
+      const industry = el('select', { required: true }, el('option', { value: '' }, 'Select an industry'),
+        options.map((item) => el('option', { value: item.industry }, item.industry)));
+      const sub = el('select', { required: true });
+      function showSubindustries(selected = '') {
+        const values = options.find((item) => item.industry === industry.value)?.subIndustries ?? [];
+        sub.replaceChildren(el('option', { value: '' }, 'Select a sub-industry'),
+          ...values.map((value) => el('option', { value }, value)));
+        sub.value = selected;
+      }
+      industry.value = settings?.industry ?? '';
+      showSubindustries(settings?.subIndustry);
+      industry.addEventListener('change', () => showSubindustries());
+      const sample = el('input', { type: 'number', required: true, min: 1, max: 100, value: settings?.sampleSize ?? 20 });
+      const payload = () => ({ industry: industry.value, subIndustry: sub.value, sampleSize: Number(sample.value) });
+      const save = () => api('PUT', `${path}-settings`, payload());
+      const classification = el('form', { class: 'stack', onsubmit: async (event) => {
+        event.preventDefault();
+        await run(async () => {
+          await save();
+          if (event.submitter?.value === 'draft') {
+            const result = await api('POST', `${path}-draft`, {});
+            if (!result.ok) throw new Error('draft_failed');
+            return 'Draft ready for super-admin review.';
+          }
+          return 'Industry and sampling settings saved.';
+        });
+      } }, field('Industry', industry), field('Sub-industry', sub), field('Sample records per object', sample),
+      el('div', { class: 'actions' },
+        el('button', { type: 'button', onclick: () => run(() => suggest(industry.value)) }, 'Suggest from public information'),
+        el('button', { type: 'submit' }, 'Save settings'),
+        el('button', { type: 'submit', value: 'draft', class: 'primary' }, 'Generate dictionary draft')));
+      content.append(classification, companyForm);
+      if (c.mcp) {
+        const question = el('textarea', { rows: 3, required: true, maxlength: 2000 });
+        const answer = el('div', { class: 'message', role: 'status', style: 'white-space: pre-wrap' });
+        content.append(el('form', { class: 'stack', onsubmit: async (event) => {
+          event.preventDefault();
+          await run(async () => {
+            answer.textContent = '';
+            const result = await api('POST', `${path}-analysis`, { question: question.value });
+            if (!result.ok) throw new Error('analysis_failed');
+            answer.textContent = result.answer;
+          });
+        } }, field('Question for sample analysis', question, 'Uses the reviewed dictionary and the records this MCP server can sample.'),
+        el('button', { type: 'submit' }, 'Analyze sample'), answer));
+      }
+      if (!industry.value) await run(() => suggest(''));
+
+      async function suggest(previousIndustry) {
+        const previousSub = sub.value;
+        const { suggestion } = await api('POST', `${path}-suggest`, {});
+        if (!suggestion) return 'No confident suggestion. Select an industry and sub-industry.';
+        if (industry.value !== previousIndustry || sub.value !== previousSub) return;
+        industry.value = suggestion.industry;
+        showSubindustries(suggestion.subIndustry);
+        return 'Suggestion added. Review the selections before saving.';
+      }
+    }
+
+    let busy = false;
+    async function run(action) {
+      if (busy) return;
+      busy = true;
+      notice.hide();
+      try {
+        const message = await action();
+        if (message) notice.show(message, 'notice');
+      } catch (error) {
+        notice.show(error.status === 409 ? 'Check that the connection and platform AI are configured.' : 'Could not complete the action. Try again.');
+      } finally {
+        busy = false;
+      }
+    }
+    return panel;
   }
 
   function toolsPanel(c) {
@@ -186,10 +297,10 @@ export async function render(root, ctx) {
       return box;
     }
     const inputs = c.tools.map((t) => {
-      const cb = el('input', { type: 'checkbox', value: t.name, checked: t.allowed, disabled: t.writeLike || !data.canEdit });
+      const cb = el('input', { type: 'checkbox', value: t.name, checked: t.allowed, disabled: !(t.canEnable ?? !t.writeLike) || !data.canEdit });
       return el('label', { class: 'tool' }, cb, ' ', el('code', {}, t.name),
         t.description ? el('span', { class: 'hint' }, t.description) : null,
-        t.writeLike ? el('span', { class: 'chip' }, 'Changes data: never allowed') : null);
+        t.writeLike ? el('span', { class: 'chip' }, t.canEnable ? 'Write access' : 'Write access unavailable') : null);
     });
     box.append(...inputs);
     if (data.canEdit) {

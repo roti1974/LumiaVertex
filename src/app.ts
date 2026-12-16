@@ -9,6 +9,7 @@ import { authRoutes } from './routes/auth.js';
 import { loginAsRoutes } from './console/loginAs.js';
 import { consoleRoutes } from './console/routes.js';
 import { defaultCardRoutes } from './console/defaultCards.js';
+import { dictionaryRoutes } from './console/dictionaries.js';
 import { testApiKeyRoutes, type KeyChecker } from './console/testApiKey.js';
 import { resetTotpRoutes } from './console/resetTotp.js';
 import { approvalRoutes } from './console/approvals.js';
@@ -79,6 +80,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     config: deps.config,
   });
   app.register(defaultCardRoutes, { db: deps.pools.consoleControl, clock: deps.clock });
+  app.register(dictionaryRoutes, { db: deps.pools.consoleControl, data: deps.pools.data, clock: deps.clock });
   app.register(approvalRoutes, { db: deps.pools.consoleControl, clock: deps.clock });
   // Separate from consoleRoutes on purpose: it decrypts the API key (server side only) to test it.
   app.register(testApiKeyRoutes, {

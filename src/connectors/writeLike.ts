@@ -1,8 +1,8 @@
-/** Words that mark a tool as one that changes data. Such tools are listed but can never be allowed. */
+/** Words that mark a tool as potentially changing data. */
 const WRITE_WORDS = new Set([
   'create', 'update', 'delete', 'write', 'send', 'post', 'put', 'patch', 'remove', 'set', 'insert', 'upsert',
   'archive', 'merge', 'add', 'edit', 'modify', 'assign', 'cancel', 'submit', 'publish', 'upload', 'import',
-  'move', 'close', 'approve', 'reject', 'execute', 'run', 'trigger', 'drop', 'truncate', 'replace', 'save',
+  'move', 'close', 'approve', 'reject', 'execute', 'run', 'trigger', 'drop', 'truncate', 'replace', 'save', 'manage', 'dispatch',
 ]);
 
 /** Splits camelCase, snake_case, kebab-case, dotted and spaced names into lower-case words. */

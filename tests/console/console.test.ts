@@ -75,6 +75,10 @@ describe('access', () => {
       ['PUT', '/console/ai-settings/default-model'],
       ['PUT', `/console/companies/${A.companyId}/model`],
       ['GET', `/console/companies/${A.companyId}/model`],
+      ['GET', '/console/dictionary-templates'],
+      ['PUT', '/console/dictionary-templates'],
+      ['GET', `/console/companies/${A.companyId}/connection-dictionaries`],
+      ['PUT', `/console/companies/${A.companyId}/connection-dictionaries/${randomUUID()}`],
     ];
     for (const [m, u] of routes) {
       expect((await call(m, u, {}, ca)).statusCode, `${m} ${u}`).toBe(404);
@@ -91,6 +95,34 @@ describe('access', () => {
       headers: { 'x-csrf-token': session.csrfToken },
     });
     expect(r.statusCode).toBe(404);
+  });
+});
+
+describe('connection dictionaries', () => {
+  it('saves a reviewed company copy without exposing it across companies or changing the base', async () => {
+    const baseResponse = await call('GET', '/console/dictionary-templates');
+    expect(baseResponse.statusCode).toBe(200);
+    const base = baseResponse.json().templates.find((template: { kind: string }) => template.kind === 'hubspot');
+    const admin = await asUser(A.adminId);
+    expect((await call('PUT', '/connections/hubspot', { token: 'dictionary-test-token' }, admin)).statusCode).toBe(200);
+    const aPath = `/console/companies/${A.companyId}/connection-dictionaries`;
+    const bPath = `/console/companies/${B.companyId}/connection-dictionaries`;
+    const before = await call('GET', aPath);
+    expect(before.statusCode).toBe(200);
+    const connection = before.json().connections.find((row: { kind: string }) => row.kind === 'hubspot');
+    const payload = {
+      industry: base.industry, subIndustry: base.subIndustry,
+      dictionary: 'Reviewed HubSpot fields', instructions: 'Use the verified booking date',
+    };
+    expect((await call('PUT', `${bPath}/${connection.id}`, payload)).statusCode).toBe(404);
+    expect((await call('PUT', `${aPath}/${connection.id}`, payload)).statusCode).toBe(200);
+    expect((await call('GET', aPath)).json().connections).toContainEqual(expect.objectContaining(payload));
+    expect((await call('GET', '/console/dictionary-templates')).json()).toEqual(baseResponse.json());
+    expect((await call('GET', '/connections', undefined, admin)).body).not.toContain(payload.dictionary);
+    expect((await call('PUT', '/connections/hubspot', { token: 'dictionary-new-token' }, admin)).statusCode).toBe(200);
+    expect((await call('GET', aPath)).json().connections).toContainEqual(expect.objectContaining({ ...payload, reviewedAt: null }));
+    expect((await call('DELETE', '/connections/hubspot', undefined, admin)).statusCode).toBe(200);
+    expect((await call('GET', aPath)).json().connections).toEqual([]);
   });
 });
 
