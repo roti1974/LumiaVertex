@@ -9,6 +9,7 @@ import { authRoutes } from './routes/auth.js';
 import { loginAsRoutes } from './console/loginAs.js';
 import { consoleRoutes } from './console/routes.js';
 import { defaultCardRoutes } from './console/defaultCards.js';
+import { testApiKeyRoutes, type KeyChecker } from './console/testApiKey.js';
 import { resetTotpRoutes } from './console/resetTotp.js';
 import { registerStatic } from './http/static.js';
 import { meRoutes } from './routes/me.js';
@@ -21,6 +22,8 @@ export interface AppDeps {
   clock: Clock;
   mailer: Mailer;
   config: Config;
+  /** Tests replace the Anthropic call that checks an API key. */
+  keyChecker?: KeyChecker;
 }
 
 /**
@@ -64,6 +67,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     config: deps.config,
   });
   app.register(defaultCardRoutes, { db: deps.pools.consoleControl, clock: deps.clock });
+  // Separate from consoleRoutes on purpose: it decrypts the API key (server side only) to test it.
+  app.register(testApiKeyRoutes, {
+    control: deps.pools.control,
+    clock: deps.clock,
+    settingsEncKey: deps.config.settingsEncKey,
+    checker: deps.keyChecker,
+  });
   app.register(loginAsRoutes, { authDb: deps.pools.control, clock: deps.clock, config: deps.config });
   app.register(resetTotpRoutes, {
     consoleDb: deps.pools.consoleControl,

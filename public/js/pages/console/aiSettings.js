@@ -8,6 +8,7 @@ export async function render(root) {
   const showKey = (last4) => {
     keyStatus.textContent = last4 ? `API key: •••• ${last4}` : 'No API key saved.';
     removeBtn.hidden = !last4;
+    testBtn.hidden = !last4;
   };
 
   const keyInput = el('input', { name: 'apiKey', type: 'password', autocomplete: 'off', minlength: '8', required: true });
@@ -58,10 +59,32 @@ export async function render(root) {
     },
   }, field('Default model', modelInput), el('button', { type: 'submit' }, 'Save model'));
 
+  const testBtn = el('button', {
+    type: 'button',
+    onclick: async () => {
+      msg.hide();
+      const model = modelInput.value.trim();
+      testBtn.disabled = true;
+      testBtn.textContent = 'Testing…';
+      try {
+        const r = await api('POST', '/console/ai-settings/test-key', model ? { model } : {});
+        if (r.ok) msg.show(`The key works with ${r.model}.`, 'notice');
+        else msg.show(r.message);
+      } catch (e) {
+        msg.show(e.status === 429 ? 'Too many tests. Wait a minute and try again.' : e.status === 400 ? 'The model name is not valid.' : 'Could not run the test.');
+      } finally {
+        testBtn.disabled = false;
+        testBtn.textContent = 'Test key';
+      }
+    },
+  }, 'Test key');
+
   root.append(
     el('h1', {}, 'AI settings'),
     msg.node,
-    el('section', { class: 'panel' }, el('h2', {}, 'Anthropic API key'), keyStatus, keyForm, removeBtn),
+    el('section', { class: 'panel' }, el('h2', {}, 'Anthropic API key'), keyStatus, keyForm,
+      el('div', { class: 'actions' }, testBtn, removeBtn),
+      el('p', { class: 'hint' }, 'Test key makes one tiny request to Anthropic with the saved key and the model below. The key never leaves the server.')),
     el('section', { class: 'panel' }, el('h2', {}, 'Model'), modelForm),
   );
   showKey(settings.apiKeyLast4);

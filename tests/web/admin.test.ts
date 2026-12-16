@@ -92,6 +92,31 @@ describe('console', () => {
     expect(root.innerHTML).not.toContain('sk-secret-key');
   });
 
+  it('Test key sends the typed model and shows the result, success or failure', async () => {
+    let answer: unknown = { ok: true, model: 'claude-opus-5-5' };
+    const calls = mockFetch({
+      'GET /console/ai-settings': { body: { apiKeyLast4: 'WXYZ', defaultModel: 'claude-opus-5-5' } },
+      'POST /console/ai-settings/test-key': () => ({ body: answer }),
+    });
+    await aiSettings.render(root);
+    const btn = buttons(root, 'Test key')[0]!;
+    btn.click();
+    await flush();
+    expect(calls.find((c) => c.path.endsWith('/test-key'))!.body).toEqual({ model: 'claude-opus-5-5' });
+    expect(root.querySelector('.message')!.textContent).toBe('The key works with claude-opus-5-5.');
+    answer = { ok: false, reason: 'no_credit', message: 'The key works, but the Anthropic account has no credit left.' };
+    btn.click();
+    await flush();
+    expect(root.querySelector('.message')!.textContent).toContain('no credit left');
+    expect(root.querySelector('.message')!.className).toContain('error');
+  });
+
+  it('hides Test key when no key is saved', async () => {
+    mockFetch({ 'GET /console/ai-settings': { body: { apiKeyLast4: null, defaultModel: 'm-1' } } });
+    await aiSettings.render(root);
+    expect(buttons(root, 'Test key')[0]!.hidden).toBe(true);
+  });
+
   it('limits send null for blank fields', async () => {
     const calls = mockFetch({
       'GET /console/default-limits': { body: { tokensPerDay: 100, tokensPerWeek: null, tokensPerMonth: null, maxRowsPerQuery: 5 } },
