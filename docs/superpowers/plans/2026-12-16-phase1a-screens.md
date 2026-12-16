@@ -64,11 +64,11 @@ tests/web/*.test.ts (happy-dom)   tests/routes/*.test.ts   tests/e2e/smoke.test.
 **Interfaces:**
 - Produces: `GET /` → `public/index.html`; static files under `/css/*`, `/js/*`. `GET /me` → 401 `{error:'unauthenticated'}` or 200 `{ email: string, role: 'super_admin'|'company_admin'|'member', companyId: string|null, companyName: string|null, acting: { superAdminEmail: string } | null, totpEnabled: boolean }`.
 
-- [ ] **Step 1: Failing tests:** `GET /` returns 200 `text/html` containing `<title>VertexLumia</title>` and no inline `<script>` without `src`; every response (incl. 404 and `/auth/login`) carries the exact CSP string from Global Constraints plus `x-content-type-options: nosniff` and `referrer-policy: no-referrer`; `GET /me` without a session → 401; as a company member → its email, role `member`, company name, `acting: null`; as an acting session → `role: 'company_admin'`, `acting.superAdminEmail` = the super admin's email.
-- [ ] **Step 2:** Run `APP_ENV=test npx vitest run tests/routes/static.test.ts tests/routes/me.test.ts` → FAIL.
-- [ ] **Step 3: Implement** `registerStatic(app)` (add dependency `@fastify/static`; headers via an `onSend` hook so API responses get them too) and `meRoutes(app, { control })` (reads users/companies on the control pool; acting email from `users` by `session.actingSuperAdminId`). `index.html` is a shell with `<header id="app-header">`, `<main id="app">` and `<script type="module" src="/js/router.js">`.
-- [ ] **Step 4:** Run → PASS; full suite and `npx tsc --noEmit` clean.
-- [ ] **Step 5: Commit** `git commit -m "Serve the front end with strict security headers; add GET /me"`
+- [x] **Step 1: Failing tests:** `GET /` returns 200 `text/html` containing `<title>VertexLumia</title>` and no inline `<script>` without `src`; every response (incl. 404 and `/auth/login`) carries the exact CSP string from Global Constraints plus `x-content-type-options: nosniff` and `referrer-policy: no-referrer`; `GET /me` without a session → 401; as a company member → its email, role `member`, company name, `acting: null`; as an acting session → `role: 'company_admin'`, `acting.superAdminEmail` = the super admin's email.
+- [x] **Step 2:** Run `APP_ENV=test npx vitest run tests/routes/static.test.ts tests/routes/me.test.ts` → FAIL.
+- [x] **Step 3: Implement** `registerStatic(app)` (add dependency `@fastify/static`; headers via an `onSend` hook so API responses get them too) and `meRoutes(app, { control })` (reads users/companies on the control pool; acting email from `users` by `session.actingSuperAdminId`). `index.html` is a shell with `<header id="app-header">`, `<main id="app">` and `<script type="module" src="/js/router.js">`.
+- [x] **Step 4:** Run → PASS; full suite and `npx tsc --noEmit` clean.
+- [x] **Step 5: Commit** `git commit -m "Serve the front end with strict security headers; add GET /me"`
 
 ### Task 2: Card fields, versions and edit history
 
@@ -79,11 +79,11 @@ tests/web/*.test.ts (happy-dom)   tests/routes/*.test.ts   tests/e2e/smoke.test.
 - Routes (session required, 401 otherwise; all through `withCompany`): `GET /cards` → `{ cards: Card[] }` ordered by `lane, position, created_at`; `POST /cards` → 201 `{ card }`; `PATCH /cards/:id` → 200 `{ card }` or 409 `{error:'version_conflict', card}` when `version` ≠ stored; `DELETE /cards/:id` (company_admin only) → 204; `GET /cards/:id/history` → `{ events: [{ at, userEmail, actingSuperAdmin: boolean, changes: { field: { from, to } } }] }`.
 - Migration: add the columns with defaults, `version int not null default 1`, `updated_at`, `updated_by uuid`; table `card_events(id, company_id, card_id, user_id, acting_super_admin_id, changes jsonb, created_at)` with the same forced RLS policy as `cards`; table `board_state(company_id primary key, seeded_at)` with the same RLS; grants to `app_data` (select/insert on `card_events`, no update/delete). Existing `body` column renamed to `what`.
 
-- [ ] **Step 1: Failing tests:** create with all fields round-trips; missing `title` or `lane` → 400; `status: 'done'` → 400; 10,001-char `notes` → 400; PATCH with the current version → version+1 and a `card_events` row whose `changes` lists only the changed fields with from/to; PATCH with a stale version → 409 with the current card; member DELETE → 403, admin DELETE → 204; company A cannot GET, PATCH, DELETE or read history of B's card (404); acting session edits are flagged `actingSuperAdmin: true` in history; history returns the editor's email.
-- [ ] **Step 2:** Run `APP_ENV=test npx vitest run tests/routes/cards.test.ts` → FAIL.
-- [ ] **Step 3: Implement** migration, `src/cards/schema.ts`, and the routes. Update the version with `update ... where id=$1 and version=$2 returning *` (409 when no row). User emails for history are read from the control pool by id.
-- [ ] **Step 4:** Run → PASS; full suite (update `tests/isolation/crossCompany.test.ts` and `tests/console/loginAs.test.ts` for the new create body) and tsc clean.
-- [ ] **Step 5: Commit** `git commit -m "Cards: full fields, version checks and edit history"`
+- [x] **Step 1: Failing tests:** create with all fields round-trips; missing `title` or `lane` → 400; `status: 'done'` → 400; 10,001-char `notes` → 400; PATCH with the current version → version+1 and a `card_events` row whose `changes` lists only the changed fields with from/to; PATCH with a stale version → 409 with the current card; member DELETE → 403, admin DELETE → 204; company A cannot GET, PATCH, DELETE or read history of B's card (404); acting session edits are flagged `actingSuperAdmin: true` in history; history returns the editor's email.
+- [x] **Step 2:** Run `APP_ENV=test npx vitest run tests/routes/cards.test.ts` → FAIL.
+- [x] **Step 3: Implement** migration, `src/cards/schema.ts`, and the routes. Update the version with `update ... where id=$1 and version=$2 returning *` (409 when no row). User emails for history are read from the control pool by id.
+- [x] **Step 4:** Run → PASS; full suite (update `tests/isolation/crossCompany.test.ts` and `tests/console/loginAs.test.ts` for the new create body) and tsc clean.
+- [x] **Step 5: Commit** `git commit -m "Cards: full fields, version checks and edit history"`
 
 ### Task 3: Default card set and first-load copy
 
@@ -96,9 +96,9 @@ tests/web/*.test.ts (happy-dom)   tests/routes/*.test.ts   tests/e2e/smoke.test.
 - `createCompany` also inserts into `company_card_seed` the current default set (in the same transaction).
 - `copySeedIfNeeded(data: Pool, control: Pool, companyId: string): Promise<void>` — called at the start of `GET /cards`; inside `withCompany`: `insert into board_state ... on conflict do nothing returning company_id`; only when that row was inserted, read the snapshot (control pool) and insert the cards. Concurrent first loads copy once.
 
-- [ ] **Step 1: Failing tests:** console CRUD and reorder round-trip; company admin / acting session on `/console/default-cards` → 404; reorder with a missing id → 400; a new company's first `GET /cards` returns the default set; two parallel first loads produce one copy; editing the default set after company A exists leaves A's cards unchanged while company B created afterwards gets the edit; a company whose seed is empty gets an empty board; console code still imports nothing from `withCompany` (existing structural test passes).
-- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement. **Step 4:** Run → PASS; full suite and tsc clean.
-- [ ] **Step 5: Commit** `git commit -m "Default card set owned by the super admin, copied to new companies on first board load"`
+- [x] **Step 1: Failing tests:** console CRUD and reorder round-trip; company admin / acting session on `/console/default-cards` → 404; reorder with a missing id → 400; a new company's first `GET /cards` returns the default set; two parallel first loads produce one copy; editing the default set after company A exists leaves A's cards unchanged while company B created afterwards gets the edit; a company whose seed is empty gets an empty board; console code still imports nothing from `withCompany` (existing structural test passes).
+- [x] **Step 2:** Run → FAIL. **Step 3:** Implement. **Step 4:** Run → PASS; full suite and tsc clean.
+- [x] **Step 5: Commit** `git commit -m "Default card set owned by the super admin, copied to new companies on first board load"`
 
 ### Task 4: Authenticator QR code
 
@@ -106,9 +106,9 @@ tests/web/*.test.ts (happy-dom)   tests/routes/*.test.ts   tests/e2e/smoke.test.
 
 **Interfaces:** `/auth/totp/setup` response becomes `{ uri: string, qrSvg: string }` (`qrSvg` = `qrcode.toString(uri, { type: 'svg', margin: 1 })`, dependency `qrcode` + `@types/qrcode`).
 
-- [ ] **Step 1: Failing test:** setup response has `qrSvg` starting with `<svg` and containing no `<script`; existing assertion that the response holds only the URI is updated to keys `['qrSvg','uri']`.
-- [ ] **Step 2–4:** Run → FAIL; implement; run → PASS, suite and tsc clean.
-- [ ] **Step 5: Commit** `git commit -m "Return a QR code for authenticator setup"`
+- [x] **Step 1: Failing test:** setup response has `qrSvg` starting with `<svg` and containing no `<script`; existing assertion that the response holds only the URI is updated to keys `['qrSvg','uri']`.
+- [x] **Step 2–4:** Run → FAIL; implement; run → PASS, suite and tsc clean.
+- [x] **Step 5: Commit** `git commit -m "Return a QR code for authenticator setup"`
 
 ### Task 5: Board import command
 
@@ -119,9 +119,9 @@ tests/web/*.test.ts (happy-dom)   tests/routes/*.test.ts   tests/e2e/smoke.test.
 - `importBoard(data: Pool, control: Pool, p: { companyName: string, cards: unknown[], replace: boolean, replaceText?: [from: string, to: string] }): Promise<{ imported: number }>`: finds the company by exact name (error if none or several); refuses when the company already has cards unless `replace`; writes in one `withCompany` transaction, marks `board_state` seeded, records one audit row. Every text field has `replaceText` applied (case-insensitive, whole words).
 - CLI: `npm run import-board -- --company "VertexLumia" --file /path/export.json [--replace] [--rename Ship4wd=VertexLumia]`.
 
-- [ ] **Step 1: Failing tests:** mapping of every field; invalid card (empty title) is reported with its index and nothing is written; existing cards without `--replace` → error and no change; `replaceText ['Acmeco','Globex']` replaces in all fields; imported board is visible only to that company.
-- [ ] **Step 2–4:** Run → FAIL; implement; run → PASS, suite and tsc clean.
-- [ ] **Step 5: Commit** `git commit -m "Add one-off board import command"`
+- [x] **Step 1: Failing tests:** mapping of every field; invalid card (empty title) is reported with its index and nothing is written; existing cards without `--replace` → error and no change; `replaceText ['Acmeco','Globex']` replaces in all fields; imported board is visible only to that company.
+- [x] **Step 2–4:** Run → FAIL; implement; run → PASS, suite and tsc clean.
+- [x] **Step 5: Commit** `git commit -m "Add one-off board import command"`
 
 ### Task 6: Front-end core: API client, router, layout
 
@@ -133,9 +133,9 @@ tests/web/*.test.ts (happy-dom)   tests/routes/*.test.ts   tests/e2e/smoke.test.
 - `router.js`: hash routes → page modules (`#/login`, `#/code`, `#/totp`, `#/totp-setup`, `#/reset`, `#/invite/:token`, `#/board`, `#/table`, `#/summary`, `#/flow`, `#/users`, `#/history`, `#/console/companies`, `#/console/companies/:id`, `#/console/ai`, `#/console/limits`, `#/console/default-cards`); unknown → `#/board`; on load calls `GET /me` and redirects signed-out users to `#/login`, super admins (not acting) default to `#/console/companies`.
 - `layout.js`: `renderHeader(me)` — product name, nav per role (company pages for company users; console menu only when `role==='super_admin' && !acting`), greyed items "Play", "Chat", "Auto-discovery", "Connections" with tooltip "Coming next · Powered by Claude", the acting banner `Acting on behalf of <companyName>` with a "Sign out" button when `me.acting`, and a sign-out link.
 
-- [ ] **Step 1: Failing tests (happy-dom):** `el('p', {}, '<b>x</b>')` renders literal text; `api` sends `x-csrf-token` after a response carried `csrfToken` and not before; a 401 from `/cards` triggers `onUnauthenticated`, a 401 from `/auth/verify` does not; `renderHeader` for an acting session shows the banner and no console link; for a member shows no console link and no users link; for a company admin shows Users and Login history.
-- [ ] **Step 2–4:** Run `APP_ENV=test npx vitest run tests/web/core.test.ts` → FAIL; implement; → PASS; suite and tsc clean.
-- [ ] **Step 5: Commit** `git commit -m "Front-end core: API client, router and layout"`
+- [x] **Step 1: Failing tests (happy-dom):** `el('p', {}, '<b>x</b>')` renders literal text; `api` sends `x-csrf-token` after a response carried `csrfToken` and not before; a 401 from `/cards` triggers `onUnauthenticated`, a 401 from `/auth/verify` does not; `renderHeader` for an acting session shows the banner and no console link; for a member shows no console link and no users link; for a company admin shows Users and Login history.
+- [x] **Step 2–4:** Run `APP_ENV=test npx vitest run tests/web/core.test.ts` → FAIL; implement; → PASS; suite and tsc clean.
+- [x] **Step 5: Commit** `git commit -m "Front-end core: API client, router and layout"`
 
 ### Task 7: Sign-in screens
 
@@ -143,9 +143,9 @@ tests/web/*.test.ts (happy-dom)   tests/routes/*.test.ts   tests/e2e/smoke.test.
 
 **Interfaces:** each module exports `render(root: HTMLElement, ctx: { params, query, navigate })`. Flow: login → `{step:'code'}` → `#/code` (pendingId held in memory), `{step:'totp'}` → `#/totp`, `{step:'totp_setup'}` → `#/totp-setup` (shows `qrSvg` via `DOMParser` into an `<img src="data:image/svg+xml;base64,...">`, plus the setup key text, then a code field). Invite: `#/invite/:token` → set password (shows the 12-character rule) → `#/login`. Reset: email → code + new password (+ authenticator code field shown for everyone, optional). Messages are generic: "Those details didn't work. Check them and try again." `?expired=1` shows "Your session ended. Please sign in again."
 
-- [ ] **Step 1: Failing tests (happy-dom, `api` stubbed):** login with `step:'code'` navigates to `#/code`; a 401 on verify shows the generic message; totp-setup renders an `<img>` with a `data:image/svg+xml` source and the setup key; invite with an 11-character password is blocked client-side with the rule text; `?expired=1` shows the session message.
-- [ ] **Step 2–4:** FAIL → implement → PASS; suite and tsc clean.
-- [ ] **Step 5: Commit** `git commit -m "Sign-in, invitation, reset and authenticator screens"`
+- [x] **Step 1: Failing tests (happy-dom, `api` stubbed):** login with `step:'code'` navigates to `#/code`; a 401 on verify shows the generic message; totp-setup renders an `<img>` with a `data:image/svg+xml` source and the setup key; invite with an 11-character password is blocked client-side with the rule text; `?expired=1` shows the session message.
+- [x] **Step 2–4:** FAIL → implement → PASS; suite and tsc clean.
+- [x] **Step 5: Commit** `git commit -m "Sign-in, invitation, reset and authenticator screens"`
 
 ### Task 8: Board views and card drawer
 
@@ -155,9 +155,9 @@ tests/web/*.test.ts (happy-dom)   tests/routes/*.test.ts   tests/e2e/smoke.test.
 - Board: one column per `lane` (sorted), cards by `position`, each showing title, priority and status chips; "Add card" per lane (title + lane). Table: all fields' main columns, click a header to sort, text filter. Summary: counts by status, by priority and by lane. Process flow: one column per `stage` in this order — Marketing, Sales, Quote, Pre-shipping, Support and tracking, Fulfilment, Trucking, Customs release — then any other stages alphabetically, then "No stage".
 - Drawer: all fields editable (selects for status/priority), Save sends `PATCH` with `version`; on 409 shows "Someone else changed this card. Reload to see their version." with a Reload button and keeps the user's text; History tab lists events from `/cards/:id/history`; Delete only for company admins.
 
-- [ ] **Step 1: Failing tests (happy-dom, `api` stubbed):** a card titled `<img src=x onerror=alert(1)>` with `what` `<script>x</script>` appears as literal text in the board, table and flow views and in the drawer, and no `img` or `script` element is created; table sorts by priority on header click; flow puts a card with stage "Trucking" in the Trucking column and an empty stage in "No stage"; a 409 on save shows the conflict message and keeps the edited text; Delete is absent for a member.
-- [ ] **Step 2–4:** FAIL → implement → PASS; suite and tsc clean.
-- [ ] **Step 5: Commit** `git commit -m "Board, table, summary and process flow views with the card drawer"`
+- [x] **Step 1: Failing tests (happy-dom, `api` stubbed):** a card titled `<img src=x onerror=alert(1)>` with `what` `<script>x</script>` appears as literal text in the board, table and flow views and in the drawer, and no `img` or `script` element is created; table sorts by priority on header click; flow puts a card with stage "Trucking" in the Trucking column and an empty stage in "No stage"; a 409 on save shows the conflict message and keeps the edited text; Delete is absent for a member.
+- [x] **Step 2–4:** FAIL → implement → PASS; suite and tsc clean.
+- [x] **Step 5: Commit** `git commit -m "Board, table, summary and process flow views with the card drawer"`
 
 ### Task 9: Company admin pages
 
@@ -165,9 +165,9 @@ tests/web/*.test.ts (happy-dom)   tests/routes/*.test.ts   tests/e2e/smoke.test.
 
 **Interfaces:** Users: list (email, role, status, "Platform support" label for the support user, which has no actions), Invite (email + role admin/member), Remove (confirm dialog), Reset authenticator (confirm). Login history: newest first, columns time, email, outcome, IP, with "Platform support" rows labelled.
 
-- [ ] **Step 1: Failing tests:** support user row has no buttons; Remove asks for confirmation and calls `DELETE /company/users/:id` only after confirming; invite sends `{email, role}`; history renders 200 rows without error and labels support rows.
-- [ ] **Step 2–4:** FAIL → implement → PASS; suite and tsc clean.
-- [ ] **Step 5: Commit** `git commit -m "Company admin users and login history pages"`
+- [x] **Step 1: Failing tests:** support user row has no buttons; Remove asks for confirmation and calls `DELETE /company/users/:id` only after confirming; invite sends `{email, role}`; history renders 200 rows without error and labels support rows.
+- [x] **Step 2–4:** FAIL → implement → PASS; suite and tsc clean.
+- [x] **Step 5: Commit** `git commit -m "Company admin users and login history pages"`
 
 ### Task 10: Super admin console screens
 
@@ -175,9 +175,9 @@ tests/web/*.test.ts (happy-dom)   tests/routes/*.test.ts   tests/e2e/smoke.test.
 
 **Interfaces:** Companies: table (name, status, users, last login, tokens today/week/month vs limits), "New company" (name + first admin email), totals row from `/console/usage/total`. Company detail: users, limits form (blank = unlimited), per-company model, Suspend/Unsuspend (confirm), "Log in as" (asks for the authenticator code, then reloads into the acting session). AI settings: shows `••••` + last 4, Replace key (password-type field, cleared after save), Remove key (confirm), default model. Default limits form.
 
-- [ ] **Step 1: Failing tests:** API key field is `type=password` and is emptied after a successful save; the full key never appears in the DOM after save; limits form sends `null` for blank fields; "Log in as" sends `{totp}` and navigates to `#/board` on success; a 409 `company_suspended` shows "This company is suspended."
-- [ ] **Step 2–4:** FAIL → implement → PASS; suite and tsc clean.
-- [ ] **Step 5: Commit** `git commit -m "Super admin console screens"`
+- [x] **Step 1: Failing tests:** API key field is `type=password` and is emptied after a successful save; the full key never appears in the DOM after save; limits form sends `null` for blank fields; "Log in as" sends `{totp}` and navigates to `#/board` on success; a 409 `company_suspended` shows "This company is suspended."
+- [x] **Step 2–4:** FAIL → implement → PASS; suite and tsc clean.
+- [x] **Step 5: Commit** `git commit -m "Super admin console screens"`
 
 ### Task 11: Default cards editor
 
@@ -185,9 +185,9 @@ tests/web/*.test.ts (happy-dom)   tests/routes/*.test.ts   tests/e2e/smoke.test.
 
 **Interfaces:** list in `position` order with Up/Down buttons (sends `PUT /console/default-cards/order`), Add, Edit (same field form as the card drawer, reused from `cardDrawer.js` as an exported `cardForm(fields, { onSave })`), Delete (confirm), Preview (renders the set as the Board view would). A fixed warning at the top: "Every new company starts with these cards. Don't include any one company's names, figures or customer details."
 
-- [ ] **Step 1: Failing tests:** warning text present; moving a card down sends the reordered id list; edit form reuses `cardForm` and sends `PUT` with the edited fields; empty title blocks save.
-- [ ] **Step 2–4:** FAIL → implement → PASS; suite and tsc clean.
-- [ ] **Step 5: Commit** `git commit -m "Default cards editor in the console"`
+- [x] **Step 1: Failing tests:** warning text present; moving a card down sends the reordered id list; edit form reuses `cardForm` and sends `PUT` with the edited fields; empty title blocks save.
+- [x] **Step 2–4:** FAIL → implement → PASS; suite and tsc clean.
+- [x] **Step 5: Commit** `git commit -m "Default cards editor in the console"`
 
 ### Task 12: End-to-end smoke test and docs
 
@@ -195,8 +195,8 @@ tests/web/*.test.ts (happy-dom)   tests/routes/*.test.ts   tests/e2e/smoke.test.
 
 **Interfaces:** Playwright (`@playwright/test` dev dependency, Chromium only). Starts the app on a random port against a fresh test database (reuse `makeTestEnv`), reads emailed codes from the capturing mailer.
 
-- [ ] **Step 1: Write the smoke test:** super admin accepts the invite, sets up the authenticator via the QR page (code computed with `otplib` from the setup key), creates company "Acme" with an admin email, edits one default card first; the Acme admin accepts the invite, signs in with the emailed code, sees the board with the default cards (the edited version), adds a card, edits it, sees it in the history tab; the browser console logs no CSP violations or errors.
-- [ ] **Step 2:** Run `APP_ENV=test npx vitest run tests/e2e/smoke.test.ts` → PASS (install Chromium with `npx playwright install chromium`; if the browser cannot be installed in this environment, the test must skip with a clear message and CI must run it).
-- [ ] **Step 3: CI:** add `npx playwright install --with-deps chromium` before the test step.
-- [ ] **Step 4: README:** "Open the app" section — SSH tunnel command `ssh -i <key> -L 4000:127.0.0.1:4000 ubuntu@<server>`, then http://localhost:4000; where to read sign-in codes until email is set up (`sudo journalctl -u vertexlumia -f`); how to run the board import.
-- [ ] **Step 5: Commit** `git commit -m "End-to-end smoke test; how to open the app"`
+- [x] **Step 1: Write the smoke test:** super admin accepts the invite, sets up the authenticator via the QR page (code computed with `otplib` from the setup key), creates company "Acme" with an admin email, edits one default card first; the Acme admin accepts the invite, signs in with the emailed code, sees the board with the default cards (the edited version), adds a card, edits it, sees it in the history tab; the browser console logs no CSP violations or errors.
+- [x] **Step 2:** Run `APP_ENV=test npx vitest run tests/e2e/smoke.test.ts` → PASS (install Chromium with `npx playwright install chromium`; if the browser cannot be installed in this environment, the test must skip with a clear message and CI must run it).
+- [x] **Step 3: CI:** add `npx playwright install --with-deps chromium` before the test step.
+- [x] **Step 4: README:** "Open the app" section — SSH tunnel command `ssh -i <key> -L 4000:127.0.0.1:4000 ubuntu@<server>`, then http://localhost:4000; where to read sign-in codes until email is set up (`sudo journalctl -u vertexlumia -f`); how to run the board import.
+- [x] **Step 5: Commit** `git commit -m "End-to-end smoke test; how to open the app"`

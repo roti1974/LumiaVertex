@@ -2,7 +2,7 @@
 
 A secure, multi-company web app that connects to each company's own business systems (for example HubSpot, Salesforce) and uses an AI agent to find bottlenecks, propose AI use cases per supply-chain stage, and work through roadmap cards with guided chat.
 
-Status: phase 0 (foundations: accounts, sign-in, companies, super admin console, isolation).
+Status: phase 0 (foundations) is merged; phase 1a (browser screens, the roadmap board, default cards and board import) is built on its branch.
 
 - Design draft: [docs/design.md](docs/design.md)
 
@@ -44,6 +44,16 @@ Every reset clears the authenticator, its failure count and lock, ends the user'
 - Mail is sent in the background; a failed send is logged (subject and error only) and does not fail the request.
 - Re-inviting a removed user to the same company is allowed; accepting reactivates the same account with the new password (authenticator cleared). An address belonging to another company, active or removed, gets the usual response and no invitation.
 - Suspending a company ends its sessions; unsuspending (`POST /console/companies/:id/unsuspend`) lets its users sign in again but does not revive old sessions.
+
+## Open the app
+
+On the server the app listens only on 127.0.0.1:4000 (see `scripts/setup-server.sh`). Until there is a domain with HTTPS, open it through an SSH tunnel from your laptop: your usual SSH command for the server plus `-L 4000:127.0.0.1:4000`. Then browse to http://localhost:4000.
+
+On a dev server (`APP_ENV=dev`) sign-in codes and invitation links are printed to the service log until AWS email is set up: `sudo journalctl -u vertexlumia -f`.
+
+The first super admin is created with `npm run seed` (needs `SUPER_ADMIN_EMAIL`), which prints a one-time invitation link. At first sign-in the super admin sets up an authenticator app from the QR code.
+
+The front end is plain HTML, CSS and ES modules in `public/` with no build step. Front-end tests run in happy-dom (`tests/web/`), and `tests/e2e/smoke.test.ts` drives the whole journey in Chromium (it skips with a message if Chromium is not installed; `npx playwright install chromium`).
 
 ## Import an existing board
 
