@@ -22,9 +22,13 @@ export interface SalesforceCreds {
 }
 
 export function validSalesforceMcpUrl(value: string): string | null {
-  const url = new URL(value);
-  if (url.origin !== 'https://api.salesforce.com' || url.username || url.password || url.search || url.hash) return null;
-  return /^\/platform\/mcp\/v1\/(?:[a-z0-9-]+\/)*platform\/sobject-(?:reads|all)$/i.test(url.pathname) ? url.href : null;
+  try {
+    const url = new URL(value);
+    if (url.origin !== 'https://api.salesforce.com' || url.username || url.password || url.search || url.hash) return null;
+    return /^\/platform\/mcp\/v1\/(?:[a-z0-9-]+\/)*platform\/sobject-(?:reads|all)$/i.test(url.pathname) ? url.href : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Tokens are only ever sent to a Salesforce host over https. */
@@ -61,7 +65,7 @@ async function tokenCall(send: Send, app: SalesforceApp, form: Record<string, st
     url: `${app.loginUrl}/services/oauth2/token`,
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
-    body: new URLSearchParams({ ...form, client_id: app.clientId, client_secret: app.clientSecret }).toString(),
+    body: new URLSearchParams({ ...form, client_id: app.clientId, ...(app.clientSecret ? { client_secret: app.clientSecret } : {}) }).toString(),
   });
   if (res.status === 400) throw new ConnectorError('auth', 'Salesforce did not accept the sign-in. Try connecting again.');
   checkStatus(res);
@@ -79,10 +83,10 @@ export async function exchangeCode(
     code_verifier: p.verifier,
     redirect_uri: p.redirectUri,
   });
-  const instanceUrl = validInstanceUrl(t.instance_url);
-  if (!t.access_token || !t.refresh_token || !instanceUrl) throw new ConnectorError('bad_response');
   const mcpUrl = app.mcpUrl && validSalesforceMcpUrl(app.mcpUrl);
   if (app.mcpUrl && !mcpUrl) throw new ConnectorError('not_configured');
+  const instanceUrl = validInstanceUrl(t.instance_url) ?? (mcpUrl ? new URL(mcpUrl).origin : null);
+  if (!t.access_token || !t.refresh_token || !instanceUrl) throw new ConnectorError('bad_response');
   return { accessToken: t.access_token, refreshToken: t.refresh_token, instanceUrl, ...(mcpUrl ? { mcpUrl } : {}) };
 }
 

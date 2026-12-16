@@ -168,10 +168,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     settingsEncKey: pick('SETTINGS_ENC_KEY'),
     connectorEncKey: pick('CONNECTOR_ENC_KEY'),
     salesforce:
-      e.SALESFORCE_CLIENT_ID?.trim() && e.SALESFORCE_CLIENT_SECRET?.trim()
+      e.SALESFORCE_CLIENT_ID?.trim() && (e.SALESFORCE_CLIENT_SECRET?.trim() || e.SALESFORCE_MCP_URL)
         ? {
             clientId: e.SALESFORCE_CLIENT_ID.trim(),
-            clientSecret: e.SALESFORCE_CLIENT_SECRET.trim(),
+            clientSecret: e.SALESFORCE_CLIENT_SECRET?.trim() ?? '',
             loginUrl: (e.SALESFORCE_LOGIN_URL?.trim() || 'https://login.salesforce.com').replace(/\/+$/, ''),
             mcpUrl: e.SALESFORCE_MCP_URL,
           }
