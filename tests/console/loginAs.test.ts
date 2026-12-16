@@ -152,7 +152,7 @@ describe('log in as', () => {
 
   it('records acting_super_admin_id on cards and tags the audit event', async () => {
     const { acting } = await loginAs(A.companyId, good());
-    const r = await env.app.inject({ method: 'POST', url: '/cards', payload: { title: 'acting-card' }, ...acting! });
+    const r = await env.app.inject({ method: 'POST', url: '/cards', payload: { title: 'acting-card', lane: 'General' }, ...acting! });
     expect(r.statusCode).toBe(201);
     const row = await withCompany(env.pools.data, A.companyId, async (c) =>
       (await c.query("select acting_super_admin_id from cards where title = 'acting-card'")).rows[0]);
@@ -161,7 +161,7 @@ describe('log in as', () => {
     expect(au.rows[0].detail.actingSuperAdminId).toBe(saId);
     // normal session: null
     const admin = await asUser(A.adminId);
-    await env.app.inject({ method: 'POST', url: '/cards', payload: { title: 'plain', body: 'x' }, ...admin });
+    await env.app.inject({ method: 'POST', url: '/cards', payload: { title: 'plain', lane: 'General', what: 'x' }, ...admin });
     const plain = await withCompany(env.pools.data, A.companyId, async (c) =>
       (await c.query("select acting_super_admin_id from cards where title = 'plain'")).rows[0]);
     expect(plain.acting_super_admin_id).toBeNull();
