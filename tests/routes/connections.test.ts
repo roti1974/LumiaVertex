@@ -76,6 +76,16 @@ beforeEach(() => {
 const conn = async (who: Who, kind: string) =>
   (await call(who, 'GET', '/connections')).json().connections.find((c: { kind: string }) => c.kind === kind);
 
+it('shows company admins the exact callback used by each configured provider', async () => {
+  const { oauthCallbacks } = (await call(adminA, 'GET', '/connections')).json();
+  for (const provider of ['hubspot', 'salesforce']) {
+    expect(oauthCallbacks[provider]).toBe(`${env.cfg.appBaseUrl}/connections/${provider}/callback`);
+    const response = await call(adminA, 'POST', `/connections/${provider}/start`, {});
+    expect(new URL(response.json().url).searchParams.get('redirect_uri')).toBe(oauthCallbacks[provider]);
+  }
+  expect((await call(memberA, 'GET', '/connections')).json()).not.toHaveProperty('oauthCallbacks');
+});
+
 describe('HubSpot connection', () => {
   it('saves the token encrypted, shows only the last 4, and members cannot change it', async () => {
     expect((await call(memberA, 'PUT', '/connections/hubspot', { token: TOKEN })).statusCode).toBe(403);

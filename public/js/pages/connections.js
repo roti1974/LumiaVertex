@@ -28,6 +28,50 @@ export function needsRecheck(c, now = Date.now()) {
 
 const MODE_LABEL = { masked: 'Masked (code)', unmasked: 'Not masked', excluded: 'Not read' };
 
+const OAUTH_GUIDES = {
+  hubspot: {
+    create: 'In HubSpot, go to Development → MCP Connectors and choose Create MCP connector.',
+    settings: 'Give the Client ID and Client Secret to the VertexLumia server administrator.',
+    variables: 'HUBSPOT_MCP_CLIENT_ID, HUBSPOT_MCP_CLIENT_SECRET',
+    docs: 'https://developers.hubspot.com/docs/apps/developer-platform/build-apps/create-a-custom-mcp-connector',
+  },
+  salesforce: {
+    create: 'Activate the SObject Reads server and register VertexLumia in the Salesforce Headless Toolkit App.',
+    settings: 'Give the Consumer Key and SObject Reads URL to the VertexLumia server administrator. Include the Consumer Secret if the agent requires one.',
+    variables: 'SALESFORCE_CLIENT_ID, SALESFORCE_MCP_URL, SALESFORCE_CLIENT_SECRET (if required)',
+    docs: 'https://developer.salesforce.com/docs/platform/hosted-mcp-servers/guide/setup-overview.html',
+  },
+};
+
+function oauthGuide(kind, callback) {
+  const name = SYSTEMS[kind].name;
+  const guide = OAUTH_GUIDES[kind];
+  const url = callback && el('input', { type: 'text', readonly: true, value: callback });
+  const feedback = el('p', { class: 'hint', role: 'status', hidden: true });
+  const copy = url && el('button', { type: 'button', onclick: async () => {
+    try {
+      await navigator.clipboard.writeText(url.value);
+      feedback.textContent = 'Callback URL copied.';
+    } catch {
+      url.focus();
+      url.select();
+      feedback.textContent = 'Callback URL selected. Copy it from the field.';
+    }
+    feedback.hidden = false;
+  } }, 'Copy callback URL');
+
+  return el('details', { class: 'conn-details conn-setup' },
+    el('summary', {}, `Set up ${name} sign-in`),
+    el('ol', {},
+      el('li', {}, guide.create),
+      el('li', {}, 'Add the VertexLumia callback URL to the provider’s redirect URLs.',
+        url ? el('div', { class: 'conn-callback' }, field('Callback URL', url), copy, feedback)
+          : el('p', { class: 'hint' }, 'Ask your server administrator for the callback URL.')),
+      el('li', {}, guide.settings, ' Once the server is configured, return here and click Connect.',
+        el('details', { class: 'conn-details' }, el('summary', {}, 'Server settings'), el('code', {}, guide.variables)))),
+    el('a', { href: guide.docs, target: '_blank', rel: 'noopener noreferrer' }, `Open ${name} setup guide`));
+}
+
 export async function render(root, ctx) {
   const msg = messageBox();
   const list = el('div', { class: 'connections' });
@@ -86,13 +130,14 @@ export async function render(root, ctx) {
     body.append(facts);
 
     if (edit) {
+      const ready = oauthReady(c.kind);
       const actions = el('div', { class: 'actions' });
       if (set && c.status !== 'pending_approval' && c.status !== 'rejected') {
         actions.append(el('button', { type: 'button', class: 'primary', onclick: () => check(c.kind) }, 'Check now'));
       }
       if (set) {
         actions.append(
-          el('button', { type: 'button', onclick: () => toggle(c.kind) }, open.has(c.kind) ? 'Cancel' : 'Reconnect'),
+          ready ? oauthButton(c, true) : el('button', { type: 'button', onclick: () => toggle(c.kind) }, open.has(c.kind) ? 'Cancel' : 'Reconnect'),
           el('button', { type: 'button', class: 'danger', onclick: () => remove(c.kind) }, 'Remove'),
         );
       }
@@ -123,62 +168,76 @@ export async function render(root, ctx) {
   }
 
   function setupForm(c) {
-    if (c.kind === 'hubspot' && data.hubspotOAuthAvailable) {
-      return el('button', { type: 'button', class: 'primary', onclick: () => connectOAuth('hubspot') }, 'Connect with HubSpot');
+    if (oauthReady(c.kind)) return oauthButton(c);
+    if (c.kind === 'hubspot' || c.kind === 'salesforce') {
+      return el('div', {},
+        el('p', { class: 'hint' }, 'One-click sign-in needs a one-time setup by the platform administrator.'),
+        oauthGuide(c.kind, data.oauthCallbacks?.[c.kind]),
+        c.kind === 'hubspot' ? el('details', { class: 'conn-details' },
+          el('summary', {}, 'Use a private app token'), hubspotTokenForm(c)) : null);
     }
-    if (c.kind === 'hubspot') {
-      const tok = el('input', { name: 'token', type: 'password', autocomplete: 'off', minlength: '8', required: true });
-      return el('form', {
-        class: 'inline-form',
-        onsubmit: async (ev) => {
-          ev.preventDefault();
-          const value = tok.value;
-          tok.value = '';
-          await act(async () => {
-            await api('PUT', '/connections/hubspot', { token: value });
-            open.delete('hubspot');
-            const r = await api('POST', '/connections/hubspot/test', {});
-            return r.ok ? 'HubSpot connected.' : { error: `Saved, but the check failed: ${r.message}` };
-          });
-        },
-      }, field('Private app access token', tok, 'In HubSpot: Settings → Integrations → Private apps. Give it read scopes only. Stored encrypted; only the last 4 characters are shown.'),
-      el('button', { type: 'submit', class: 'primary' }, c.status === 'not_connected' ? 'Connect' : 'Save new token'));
-    }
-    if (c.kind === 'salesforce') {
-      if (!data.salesforceAvailable) return el('p', { class: 'hint' }, 'Salesforce is not set up on this server yet. Ask the platform administrator.');
-      return el('div', { class: 'actions' },
-        el('button', {
-          type: 'button',
-          class: 'primary',
-          onclick: () => connectOAuth('salesforce'),
-        }, c.status === 'not_connected' ? 'Connect with Salesforce' : 'Sign in to Salesforce again'),
-        el('span', { class: 'hint' }, 'You sign in on Salesforce and come back here.'));
-    }
-    const addr = el('input', { name: 'address', type: 'url', required: true, maxlength: '500', placeholder: 'https://', value: c.address || '' });
-    const tok = el('input', { name: 'token', type: 'password', autocomplete: 'off' });
+    return operationsForm(c);
+  }
+
+  function oauthReady(kind) {
+    return (kind === 'hubspot' && data.hubspotOAuthAvailable) || (kind === 'salesforce' && data.salesforceAvailable);
+  }
+
+  function oauthButton(c, reconnect = false) {
+    const name = SYSTEMS[c.kind].name;
+    return el('button', { type: 'button', class: reconnect ? null : 'primary', onclick: async (ev) => {
+      const button = ev.currentTarget;
+      button.disabled = true;
+      msg.hide();
+      try {
+        const result = await api('POST', `/connections/${c.kind}/start`, {});
+        window.location.assign(result.url);
+      } catch {
+        msg.show(`Could not start ${name} sign-in. Refresh this page and try again.`);
+        button.disabled = false;
+      }
+    } }, reconnect ? `Reconnect ${name}` : `Connect with ${name}`);
+  }
+
+  function hubspotTokenForm(c) {
+    const tok = el('input', { name: 'token', type: 'password', autocomplete: 'off', minlength: '8', required: true });
     return el('form', {
       class: 'inline-form',
       onsubmit: async (ev) => {
         ev.preventDefault();
-        const body = { address: addr.value.trim() };
-        if (tok.value) body.token = tok.value;
+        const value = tok.value;
         tok.value = '';
         await act(async () => {
-          await api('PUT', '/connections/operations', body);
-          open.delete('operations');
-          return 'Saved. A new address waits for approval by the platform administrator before it is used.';
-        }, (e) => (e.status === 400 ? 'Enter an https:// address.' : null));
+          await api('PUT', '/connections/hubspot', { token: value });
+          open.delete('hubspot');
+          const r = await api('POST', '/connections/hubspot/test', {});
+          return r.ok ? 'HubSpot connected.' : { error: `Saved, but the check failed: ${r.message}` };
+        });
       },
-    }, field('MCP server address', addr), field('Access token (optional)', tok, 'Read-only. Leave empty to keep the saved one.'),
-    el('button', { type: 'submit', class: 'primary' }, 'Save'));
+    }, field('Private app access token', tok, 'Paste a token with read scopes from your HubSpot private app.'),
+    el('button', { type: 'submit', class: 'primary' }, c.status === 'not_connected' ? 'Connect' : 'Save new token'));
   }
 
-  function connectOAuth(kind) {
-    return act(async () => {
-      const result = await api('POST', `/connections/${kind}/start`, {});
-      window.location.assign(result.url);
-      return null;
-    });
+  function operationsForm(c) {
+    const addr = el('input', { name: 'address', type: 'url', required: true, maxlength: '500', placeholder: 'https://', value: c.address || '' });
+    const tok = el('input', { name: 'token', type: 'password', autocomplete: 'off' });
+    return el('div', {},
+      el('p', { class: 'hint' }, 'Paste the read-only MCP address from your operations provider. Add a token if they require one. The platform administrator approves new addresses.'),
+      el('form', {
+        class: 'inline-form',
+        onsubmit: async (ev) => {
+          ev.preventDefault();
+          const body = { address: addr.value.trim() };
+          if (tok.value) body.token = tok.value;
+          tok.value = '';
+          await act(async () => {
+            await api('PUT', '/connections/operations', body);
+            open.delete('operations');
+            return 'Saved. A new address waits for approval by the platform administrator before it is used.';
+          }, (e) => (e.status === 400 ? 'Enter an https:// address.' : null));
+        },
+      }, field('MCP server address', addr), field('Access token (optional)', tok, c.address ? 'Leave empty to keep the saved token.' : null),
+      el('button', { type: 'submit', class: 'primary' }, 'Save')));
   }
 
   function details(c) {

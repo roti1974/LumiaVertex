@@ -40,6 +40,42 @@ beforeEach(() => {
 });
 
 describe('connections page', () => {
+  it('shows the exact server callback and keeps the HubSpot token as an alternative', async () => {
+    const callback = 'https://vertex.example/connections/hubspot/callback';
+    mockFetch({ 'GET /connections': { body: {
+      ...list(), salesforceAvailable: false, oauthCallbacks: {
+        hubspot: callback, salesforce: 'https://vertex.example/connections/salesforce/callback',
+      },
+    } } });
+    await connections.render(root, ctx({ me: admin }));
+    const hubspot = root.querySelector('[data-kind=hubspot]')!;
+    expect(hubspot.querySelector<HTMLInputElement>('.conn-callback input')!.value).toBe(callback);
+    expect(buttons(hubspot, 'Copy callback URL')).toHaveLength(1);
+    expect(hubspot.querySelector('input[name=token]')!.closest('details')!.open).toBe(false);
+    expect(buttons(root, 'Connect with Salesforce')).toHaveLength(0);
+    expect(root.querySelector('[data-kind=salesforce]')!.textContent).toContain('Set up Salesforce sign-in');
+  });
+
+  it('launches configured sign-in or reauthorization with one click', async () => {
+    const calls = mockFetch({
+      'GET /connections': { body: { ...list({ salesforce: { status: 'connected', lastTest: { at: recent() } } }), hubspotOAuthAvailable: true } },
+      'GET /connections/salesforce/profile': noProfile,
+      'GET /connections/salesforce/masks': noMasks,
+      'POST /connections/hubspot/start': { body: { url: '#hubspot-sign-in' } },
+      'POST /connections/salesforce/start': { body: { url: '#salesforce-sign-in' } },
+    });
+    await connections.render(root, ctx({ me: admin }));
+    buttons(root, 'Connect with HubSpot')[0]!.click();
+    await flush();
+    expect(location.hash).toBe('#hubspot-sign-in');
+    buttons(root, 'Reconnect Salesforce')[0]!.click();
+    await flush();
+    expect(location.hash).toBe('#salesforce-sign-in');
+    expect(calls.filter((call) => call.method === 'POST').map((call) => call.path)).toEqual([
+      '/connections/hubspot/start', '/connections/salesforce/start',
+    ]);
+  });
+
   it('shows every system with its status, and Other greyed out; zero connections is fine', async () => {
     mockFetch({ 'GET /connections': { body: list() } });
     await connections.render(root, ctx({ me: admin }));
