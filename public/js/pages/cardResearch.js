@@ -4,7 +4,7 @@ import { skillDraftButton } from './skillDraft.js';
 
 const errors = {
   ai_not_configured: 'Set the Anthropic API key in Console → AI settings to run Play or Chat.',
-  no_reference: 'This company has no reference dataset for card research.',
+  no_reference: 'Set the company’s industry in Connections to use a matching reference guide.',
   run_in_progress: 'A run is already in progress for this card.',
   usage_limit: 'This company has reached its AI usage limit.',
   research_failed: 'The run could not produce a verified response. Try again.',
@@ -46,8 +46,8 @@ export function cardResearch(cardId, { onReview, visible }) {
       const { reference, runs } = await api('GET', path);
       if (thisRefresh !== generation || !visible()) return;
       scope.textContent = reference
-        ? `${reference.industry} · ${reference.subIndustry} · Historical sample data`
-        : 'Card research is available for the freight-forwarding sample company.';
+        ? `${reference.industry} · ${reference.subIndustry} · ${reference.sample === false ? 'Industry guidance' : 'Historical sample data'}`
+        : 'Set your industry in Connections to use a matching reference guide.';
       const files = reference?.files ?? [];
       if (!originals.childElementCount && files.length) {
         originals.append(el('details', {}, el('summary', {}, 'Reference files'),

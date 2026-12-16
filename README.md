@@ -87,9 +87,13 @@ For HubSpot hosted MCP OAuth, configure `HUBSPOT_MCP_CLIENT_ID` and `HUBSPOT_MCP
 
 CRM REST connections can sample their supported objects. An approved MCP endpoint can provide typed samples by exposing `vertex_list_objects` and `vertex_read_records`, documented in the [design](docs/design.md#connection-data-dictionaries). A hosted provider that only exposes its tool catalog may produce a schema-only or tool-only draft. Review coverage before approving it. After review, the connection admin can ask a sample-analysis question from the same connection section. The approved dictionary and instructions guide what the MCP client reads. Draft generation and sample analysis use read tools exclusively.
 
-## Freight-forwarding sample company
+## Base Company reference library
 
-Run the database migrations and install Python with `openpyxl` in the environment used for the import. Run `npm run import-freight-reference -- "<reference folder>"` using the application's database and encryption settings. The importer creates **Freight Forwarding Sample** with industry **Supply chain** and sub-industry **Freight forwarding**, imports the roadmap cards, and stores the originals encrypted under that tenant. Repeating the same import leaves the existing board intact.
+Run the database migrations and install Python with `openpyxl` where you prepare the import. Run `npm run import-freight-reference -- "<reference folder>"` with the application's database and encryption settings. The importer creates **Base Company** and loads the **Supply chain → Freight forwarding** board and encrypted source files. It adopts the previous sample tenant in place if it contains the same reference set. Repeating the import preserves the board.
+
+For a hosted app, add `--package "<private output.json>"` to the import command. Upload that file in **Super Admin → Base Company**. The package contains the original source files. Keep it out of Git.
+
+The Base Company console shows the reference inventory and lets super admins edit reusable guides for each industry and sub-industry. Play and Chat in other companies use matching guides from their connection settings. The original records and historical evidence stay scoped to Base Company.
 
 Open any card in the sample tenant and select **Play & Chat**. Play builds a draft for the card editor and Chat keeps a shared history for that card. Both use the current card, related examples, and relevant reference guidance. The initial evidence reader computes timing metrics from the pricing workbook's opportunity list. Evidence shows the worksheet, field, calculation coverage, and dates. Downloads reproduce the selected evidence in Excel. Play and Chat require the Anthropic key configured in **Console → AI settings**. Live connector reads and cross-system analysis require the next increment.
 

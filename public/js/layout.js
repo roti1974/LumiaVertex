@@ -18,6 +18,7 @@ export function renderHeader(header, me, { onSignOut, current } = {}) {
   if (isConsoleUser(me)) {
     nav.append(
       link('#/console/companies', 'Companies'),
+      link('#/console/base-company', 'Base Company'),
       link('#/console/default-cards', 'Default cards'),
       link('#/console/limits', 'Default limits'),
       link('#/console/ai', 'AI settings'),
