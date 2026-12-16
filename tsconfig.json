@@ -10,5 +10,7 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["src", "scripts", "tests", "vitest.config.ts"]
+  "include": ["src", "scripts", "tests", "vitest.config.ts"],
+  // Front-end tests import the untyped browser modules in public/js; Vitest runs them, tsc skips them.
+  "exclude": ["tests/web"]
 }
