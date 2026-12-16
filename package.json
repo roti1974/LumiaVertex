@@ -12,7 +12,8 @@
     "migrate": "tsx scripts/migrate.ts",
     "start": "tsx src/server.ts",
     "seed": "tsx scripts/seed-super-admin.ts",
-    "import-board": "tsx scripts/import-board.ts"
+    "import-board": "tsx scripts/import-board.ts",
+    "import-freight-reference": "tsx scripts/import-freight-reference.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.21.0",

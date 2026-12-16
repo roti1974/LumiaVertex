@@ -31,6 +31,7 @@ export async function render(root, ctx) {
         `This week: ${usageOf(company.tokensWeek, limits.tokensPerWeek)} · `,
         `This month: ${usageOf(company.tokensMonth, limits.tokensPerMonth)} tokens`)),
     actions(),
+    el('p', {}, el('a', { href: `#/console/companies/${id}/connection-dictionaries` }, 'Review connection dictionaries')),
     el('section', { class: 'panel' }, el('h2', {}, 'Limits'), limitsForm(limits, (l) => api('PUT', `/console/companies/${id}/limits`, l), msg)),
     modelForm(),
     el('section', { class: 'panel' }, el('h2', {}, 'Users'),

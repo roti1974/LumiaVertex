@@ -85,6 +85,9 @@ const schema = z.object({
   SALESFORCE_CLIENT_ID: z.string().optional(),
   SALESFORCE_CLIENT_SECRET: z.string().optional(),
   SALESFORCE_LOGIN_URL: z.string().optional(),
+  SALESFORCE_MCP_URL: z.string().url().optional(),
+  HUBSPOT_MCP_CLIENT_ID: z.string().optional(),
+  HUBSPOT_MCP_CLIENT_SECRET: z.string().optional(),
   // Outgoing mail (Amazon SES v2). Required outside dev/test.
   SES_FROM: z.string().optional(),
   SES_REGION: z.string().optional(),
@@ -106,7 +109,8 @@ export interface Config {
   totpEncKey: string;
   settingsEncKey: string;
   connectorEncKey: string;
-  salesforce: { clientId: string; clientSecret: string; loginUrl: string } | null;
+  salesforce: { clientId: string; clientSecret: string; loginUrl: string; mcpUrl?: string } | null;
+  hubspotMcp?: { clientId: string; clientSecret: string };
   appBaseUrl: string;
   superAdminEmail: string | undefined;
   sesFrom: string | undefined;
@@ -164,13 +168,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     settingsEncKey: pick('SETTINGS_ENC_KEY'),
     connectorEncKey: pick('CONNECTOR_ENC_KEY'),
     salesforce:
-      e.SALESFORCE_CLIENT_ID?.trim() && e.SALESFORCE_CLIENT_SECRET?.trim()
+      e.SALESFORCE_CLIENT_ID?.trim() && (e.SALESFORCE_CLIENT_SECRET?.trim() || e.SALESFORCE_MCP_URL)
         ? {
             clientId: e.SALESFORCE_CLIENT_ID.trim(),
-            clientSecret: e.SALESFORCE_CLIENT_SECRET.trim(),
+            clientSecret: e.SALESFORCE_CLIENT_SECRET?.trim() ?? '',
             loginUrl: (e.SALESFORCE_LOGIN_URL?.trim() || 'https://login.salesforce.com').replace(/\/+$/, ''),
+            mcpUrl: e.SALESFORCE_MCP_URL,
           }
         : null,
+    hubspotMcp: e.HUBSPOT_MCP_CLIENT_ID?.trim() && e.HUBSPOT_MCP_CLIENT_SECRET?.trim()
+      ? { clientId: e.HUBSPOT_MCP_CLIENT_ID.trim(), clientSecret: e.HUBSPOT_MCP_CLIENT_SECRET.trim() }
+      : undefined,
     appBaseUrl: e.APP_BASE_URL.replace(/\/+$/, ''),
     superAdminEmail: e.SUPER_ADMIN_EMAIL?.trim() || undefined,
     sesFrom: e.SES_FROM?.trim() || undefined,

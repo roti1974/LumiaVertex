@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { migrate } from '../../scripts/migrate.js';
-import { buildApp } from '../../src/app.js';
+import { buildApp, type AppDeps } from '../../src/app.js';
 import { adminUrl, loadConfig, type Config } from '../../src/config.js';
 import type { Clock } from '../../src/clock.js';
 import { createPools, type Pools } from '../../src/db/pools.js';
@@ -44,7 +44,7 @@ const adminConnection =
   process.env.TEST_PG_ADMIN_URL ?? 'postgres://vl_admin:vl_admin_dev@localhost:5432/postgres';
 
 /** Creates a uniquely named control/data database pair, migrates both, and drops them in close(). */
-export async function makeTestEnv(): Promise<TestEnv> {
+export async function makeTestEnv(options: Pick<AppDeps, 'researchRunner'> = {}): Promise<TestEnv> {
   const base = loadConfig();
   const u = new URL(adminConnection);
   const suffix = `${Date.now().toString(36)}_${randomBytes(4).toString('hex')}`;
@@ -82,7 +82,7 @@ export async function makeTestEnv(): Promise<TestEnv> {
   const pools = createPools(cfg);
   const clock = new FakeClock();
   const mailer = new CapturingMailer();
-  const app = buildApp({ pools, clock, mailer, config: cfg });
+  const app = buildApp({ pools, clock, mailer, config: cfg, ...options });
   return {
     cfg,
     pools,

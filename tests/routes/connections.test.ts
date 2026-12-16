@@ -1,12 +1,19 @@
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../src/app.js';
 import { CSRF_HEADER, SESSION_COOKIE, createSession } from '../../src/auth/sessions.js';
 import { createCompany } from '../../src/companies.js';
+import { draftCrossSystemMapping, draftDictionary } from '../../src/connections/dictionaryAi.js';
 import type { FetchLike } from '../../src/connectors/http.js';
 import { makeTestEnv, type TestEnv } from '../helpers/testApp.js';
+
+vi.mock(import('../../src/connections/dictionaryAi.js'), async (original) => ({
+  ...await original(),
+  draftCrossSystemMapping: vi.fn(async () => 'Deal and Opportunity are semantic equivalents. The record join is unverified.'),
+  draftDictionary: vi.fn(async () => ({ dictionary: 'Draft dictionary', instructions: 'Draft query instructions' })),
+}));
 
 let env: TestEnv;
 let app: FastifyInstance;
@@ -47,7 +54,8 @@ let sa: Who;
 
 beforeAll(async () => {
   env = await makeTestEnv();
-  app = buildApp({ pools: env.pools, clock: env.clock, mailer: env.mailer, config: { ...env.cfg, salesforce: SF }, fetch: fakeFetch });
+  app = buildApp({ pools: env.pools, clock: env.clock, mailer: env.mailer,
+    config: { ...env.cfg, salesforce: SF, hubspotMcp: { clientId: 'hs-client', clientSecret: 'hs-secret' } }, fetch: fakeFetch });
   await app.ready();
   companyA = (await createCompany(env.pools.consoleControl, env.clock, { name: 'Acme' })).companyId;
   companyB = (await createCompany(env.pools.consoleControl, env.clock, { name: 'Globex' })).companyId;
@@ -212,6 +220,38 @@ describe('operations system', () => {
   });
 });
 
+describe('HubSpot MCP sign-in', () => {
+  it('binds OAuth state to HubSpot and selects read tools on the first check', async () => {
+    const start = await call(adminB, 'POST', '/connections/hubspot/start');
+    expect(start.statusCode).toBe(200);
+    const url = new URL(start.json().url);
+    expect(url.origin).toBe('https://app.hubspot.com');
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+    const state = encodeURIComponent(url.searchParams.get('state')!);
+    const wrong = await app.inject(`/connections/salesforce/callback?code=code&state=${state}`);
+    expect(wrong.headers.location).toContain('salesforce=failed');
+    handler = (endpoint, init) => {
+      if (endpoint === 'https://api.hubspot.com/oauth/v3/token') {
+        expect(new URLSearchParams(String(init.body)).get('code_verifier')).toBeTruthy();
+        return json({ access_token: 'hs-access', refresh_token: 'hs-refresh' });
+      }
+      expect(endpoint).toBe('https://mcp.hubspot.com/');
+      const body = JSON.parse(String(init.body));
+      if (body.method === 'initialize') return json({ jsonrpc: '2.0', id: body.id, result: { serverInfo: { name: 'HubSpot MCP' } } });
+      if (body.method === 'notifications/initialized') return new Response(null, { status: 202 });
+      return json({ jsonrpc: '2.0', id: body.id, result: { tools: [{ name: 'discover_hubspot_schema' }, { name: 'manage_crm_objects' }] } });
+    };
+    const callback = await app.inject(`/connections/hubspot/callback?code=code&state=${state}`);
+    expect(callback.headers.location).toContain('hubspot=finish');
+    expect((await call(adminB, 'POST', '/connections/hubspot/finish', { state: decodeURIComponent(state) })).statusCode).toBe(200);
+    expect((await call(adminB, 'POST', '/connections/hubspot/test')).json()).toMatchObject({ ok: true });
+    expect((await conn(adminB, 'hubspot')).tools).toEqual([
+      expect.objectContaining({ name: 'discover_hubspot_schema', allowed: true }),
+      expect.objectContaining({ name: 'manage_crm_objects', canEnable: true, allowed: false }),
+    ]);
+  });
+});
+
 describe('Salesforce sign-in', () => {
   async function start(who: Who): Promise<string> {
     const r = await call(who, 'POST', '/connections/salesforce/start');
@@ -271,5 +311,60 @@ describe('Salesforce sign-in', () => {
 describe('structure', () => {
   it('the console approval module never touches company data', () => {
     expect(readFileSync('src/console/approvals.ts', 'utf8')).not.toMatch(/withCompany|pools\.data|decrypt/);
+  });
+});
+
+describe('cross-system dictionary mapping', () => {
+  it('samples two connected systems, keeps drafts private, and stores approved Markdown', async () => {
+    const { companyId } = await createCompany(env.pools.consoleControl, env.clock, { name: 'Forwarding test company' });
+    const admin = await as(await mkUser(companyId, 'company_admin'));
+    const path = `/console/companies/${companyId}`;
+    expect((await call(sa, 'PUT', '/console/ai-settings/api-key', { apiKey: 'model-test-key' })).statusCode).toBe(200);
+    try {
+      expect((await call(admin, 'PUT', '/connections/hubspot', { token: TOKEN })).statusCode).toBe(200);
+      const sf = await call(admin, 'POST', '/connections/salesforce/start');
+      const state = new URL(sf.json().url).searchParams.get('state')!;
+      handler = (url) => {
+        if (url.endsWith('/services/oauth2/token')) return json({ access_token: 'sf-at', refresh_token: 'sf-rt', instance_url: 'https://acme.my.salesforce.com' });
+        if (url.includes('/account-info/')) return json({ portalId: 123 });
+        if (url.includes('/crm/v4/associations/')) return json({ results: [{ typeId: 5, label: 'Related record' }] });
+        if (url.includes('/properties/')) return json({ results: [{ name: 'amount', type: 'number' }, { name: 'email', type: 'string' }] });
+        if (url.endsWith('/search')) return json({ total: 1, results: [{ properties: { amount: '42', email: 'private@example.test' } }] });
+        if (url.endsWith('/describe')) return json({ fields: [{ name: 'Amount', type: 'currency' }, { name: 'AccountId', type: 'reference', referenceTo: ['Account'] }] });
+        if (url.includes('/query?')) return json({ totalSize: 1, records: [{ Amount: 42, Name: 'Example Org', AccountId: 'secret-id' }] });
+        return json({ results: [] });
+      };
+      expect((await app.inject(`/connections/salesforce/callback?state=${encodeURIComponent(state)}&code=abc`)).statusCode).toBe(303);
+      expect((await call(admin, 'POST', '/connections/salesforce/finish', { state })).statusCode).toBe(200);
+      expect((await call(admin, 'POST', '/connections/hubspot/test')).json().ok).toBe(true);
+      expect((await call(admin, 'POST', '/connections/salesforce/test')).json().ok).toBe(true);
+      await expect.poll(async () => (await call(sa, 'GET', `${path}/connection-dictionaries`)).json().mapping?.draft).toContain('semantic equivalents');
+      const evidence = vi.mocked(draftCrossSystemMapping).mock.calls[0]![1];
+      expect(evidence.map((system) => system.system)).toEqual(['hubspot', 'salesforce']);
+      expect(evidence[0]!.samples.deals).toEqual([{ amount: '42' }]);
+      expect(evidence[0]!.profile.relationships).toContainEqual(
+        expect.objectContaining({ fromObject: 'contacts', toObject: 'deals', typeId: 5 }),
+      );
+      expect(evidence[1]!.samples.Opportunity).toEqual([{ Amount: 42 }]);
+      expect(evidence[1]!.profile.objects.find((object) => object.name === 'Opportunity')?.fields).toContainEqual(
+        expect.objectContaining({ name: 'AccountId', references: ['Account'] }),
+      );
+      expect((await call(admin, 'GET', `${path}/connection-dictionaries`)).statusCode).toBe(404);
+      expect((await call(admin, 'PUT', `${path}/cross-system-mapping`, { markdown: 'Unapproved' })).statusCode).toBe(404);
+      expect((await call(sa, 'PUT', `${path}/cross-system-mapping`, { markdown: 'Approved mapping' })).statusCode).toBe(200);
+      expect((await call(sa, 'GET', `${path}/connection-dictionaries`)).json().mapping.approved).toBe('Approved mapping');
+      expect((await call(sa, 'GET', `/console/companies/${companyB}/connection-dictionaries`)).json().mapping).toBeNull();
+      expect((await call(admin, 'PUT', '/connections/hubspot/dictionary-settings', {
+        industry: 'Supply chain and logistics', subIndustry: 'Freight forwarding', sampleSize: 5,
+      })).statusCode).toBe(200);
+      expect((await call(admin, 'POST', '/connections/hubspot/dictionary-draft')).json().ok).toBe(true);
+      expect(draftDictionary).toHaveBeenCalled();
+      const dictionaries = (await call(sa, 'GET', `${path}/connection-dictionaries`)).json().connections;
+      expect(dictionaries).toContainEqual(expect.objectContaining({ kind: 'hubspot', draft: 'Draft dictionary', draftInstructions: 'Draft query instructions' }));
+      expect((await call(admin, 'DELETE', '/connections/hubspot')).statusCode).toBe(200);
+      expect((await call(sa, 'GET', `${path}/connection-dictionaries`)).json().mapping).toBeNull();
+    } finally {
+      await call(sa, 'DELETE', '/console/ai-settings/api-key');
+    }
   });
 });

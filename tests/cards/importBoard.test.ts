@@ -35,6 +35,7 @@ describe('mapExportCard', () => {
       sourceProof: 'P',
       evidence: 'V',
       notes: 'N',
+      investigationGuide: '',
       kpis: '',
       impactInputs: '',
       impactResult: '',

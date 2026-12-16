@@ -1,5 +1,6 @@
 import type { Clock } from '../clock.js';
 import type { Pool } from '../db/pools.js';
+import type { PoolClient } from 'pg';
 import { withCompany } from '../db/withCompany.js';
 import { FIELD_COLUMNS, FIELD_NAMES, TEXT_FIELD_NAMES, cardInput, type CardFields } from './schema.js';
 
@@ -19,6 +20,8 @@ function mapStatus(v: unknown): CardFields['status'] {
   if (['idea', 'assessing', 'planned', 'in_progress', 'live', 'parked'].includes(s)) return s as CardFields['status'];
   if (s === 'done' || s === 'complete' || s === 'completed') return 'live';
   if (s === 'doing' || s === 'wip' || s === 'active') return 'in_progress';
+  if (s === 'evaluating') return 'assessing';
+  if (s === 'pilot') return 'in_progress';
   if (s === 'on_hold' || s === 'paused') return 'parked';
   return 'idea';
 }
@@ -41,6 +44,7 @@ export function mapExportCard(raw: unknown, index: number, replaceText?: [string
     impactInputs: str(r.impactInputs) ?? '',
     impactResult: str(r.impactResult ?? r.impact) ?? '',
     notes: str(r.notes) ?? '',
+    investigationGuide: str(r.investigationGuide) ?? '',
     status: mapStatus(r.status),
     priority: mapPriority(r.pri ?? r.priority),
     lane: (str(r.area ?? r.lane) ?? '').trim() || 'General',
@@ -77,8 +81,6 @@ export async function importBoard(
 
   if (!Array.isArray(p.cards)) throw new ImportError('the export has no cards list');
   const cards = p.cards.map((c, i) => mapExportCard(c, i, p.replaceText));
-  const now = clock.now();
-  const cols = FIELD_NAMES.map((n) => FIELD_COLUMNS[n]);
 
   await withCompany(data, companyId, async (c) => {
     const existing = await c.query('select count(*)::int as n from cards');
@@ -86,24 +88,28 @@ export async function importBoard(
       if (!p.replace) throw new ImportError(`"${p.companyName}" already has ${existing.rows[0].n} cards; use --replace`);
       await c.query('delete from cards');
     }
-    // The import is the company's starting board: the default set must not be copied on top of it.
-    await c.query('insert into board_state (company_id, seeded_at) values ($1, $2) on conflict do nothing', [companyId, now]);
-    for (const f of cards) {
-      const r = await c.query(
-        `insert into cards (company_id, created_at, updated_at, ${cols.join(', ')})
-         values ($1, $2, $2, ${cols.map((_, i) => `$${i + 3}`).join(', ')}) returning id`,
-        [companyId, now, ...FIELD_NAMES.map((n) => f[n])],
-      );
-      const changes = Object.fromEntries(FIELD_NAMES.map((n) => [n, { from: null, to: f[n] }]));
-      await c.query(
-        `insert into card_events (company_id, card_id, user_id, changes, created_at) values ($1, $2, null, $3, $4)`,
-        [companyId, r.rows[0].id, JSON.stringify({ imported: { from: null, to: true }, ...changes }), now],
-      );
-    }
+    await insertImportedCards(c, companyId, cards, clock.now());
   });
   await control.query(
     `insert into audit_events (company_id, actor_user_id, action, detail, created_at) values ($1, null, 'board_imported', $2, $3)`,
-    [companyId, JSON.stringify({ cards: cards.length, replaced: p.replace }), now],
+    [companyId, JSON.stringify({ cards: cards.length, replaced: p.replace }), clock.now()],
   );
   return { imported: cards.length, companyId };
+}
+
+export async function insertImportedCards(c: PoolClient, companyId: string, cards: CardFields[], now: Date) {
+  const cols = FIELD_NAMES.map((n) => FIELD_COLUMNS[n]);
+  await c.query('insert into board_state (company_id, seeded_at) values ($1, $2) on conflict do nothing', [companyId, now]);
+  for (const fields of cards) {
+    const r = await c.query(
+      `insert into cards (company_id, created_at, updated_at, ${cols.join(', ')})
+       values ($1, $2, $2, ${cols.map((_, i) => `$${i + 3}`).join(', ')}) returning id`,
+      [companyId, now, ...FIELD_NAMES.map((name) => fields[name])],
+    );
+    const changes = Object.fromEntries(FIELD_NAMES.map((name) => [name, { from: null, to: fields[name] }]));
+    await c.query(
+      'insert into card_events (company_id, card_id, user_id, changes, created_at) values ($1, $2, null, $3, $4)',
+      [companyId, r.rows[0].id, JSON.stringify({ imported: { from: null, to: true }, ...changes }), now],
+    );
+  }
 }
