@@ -124,9 +124,12 @@ describe('phase 1a smoke', () => {
     await page.getByText('Quote turnaround (edited)').waitFor();
     expect(await page.locator('.card-tile').count()).toBe(12);
     await shot(page, 'board');
+    // No horizontal scrolling: lanes wrap to the page width.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
     // Add a card, edit it, see the change in its history.
     const lane = page.locator('.lane', { has: page.getByRole('heading', { name: /^Operations/ }) });
+    await lane.getByRole('button', { name: '+ Add card' }).click();
     await lane.locator('input[name=title]').fill('Smoke test card');
     await lane.getByRole('button', { name: 'Add card' }).click();
     await page.getByRole('button', { name: /Smoke test card/ }).click();

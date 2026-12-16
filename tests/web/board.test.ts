@@ -78,7 +78,9 @@ describe('views', () => {
     });
     await board.render(root, ctx({ me: member }));
     await flush();
+    (root.querySelector('.lane:not(.new-lane) .add-toggle') as HTMLElement).click();
     const form = root.querySelector('.lane:not(.new-lane) form')!;
+    expect((form as HTMLElement).hidden).toBe(false);
     setValue(form, 'input[name=title]', 'New idea');
     submit(form);
     await flush();
