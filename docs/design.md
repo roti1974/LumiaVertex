@@ -134,7 +134,10 @@ Saved per company, never shared across companies:
 
 - The existing Board, Table, Summary and Process flow views carry over.
 - **No company-specific content anywhere:** the samples and skills are rewritten generically. Remove all names, case numbers, field names and figures from the current board. Keep industry examples that cite public sources.
-- Sample cards are reference only and read-only. A new company's board starts from a copy of the samples, with its own state from then on.
+- **Default card set, owned by the super admin:** the super admin decides which cards a newly created company starts with and what each card says (all card fields), in a "Default cards" editor in the console: add, edit, remove, reorder, preview. A new company's board starts as a copy of the default set at the moment the company is created, with its own state from then on.
+- Changing the default set affects only companies created afterwards; existing companies are never changed (my call). The super admin can push a chosen card to an existing company only through "log in as", which is logged like any other action.
+- The default set is shown to every new company, so the editor warns that it must not contain any one company's names, figures or customer details. The console still cannot read company boards, so copying a company's card into the default set is done by hand (my call).
+- The first default set is the generic sample cards; the super admin edits it from there.
 - The owner's own existing board is imported as data into the owner's company, named **"VertexLumia"**, when it becomes the first tenant. It is a normal company instance: only its own users can see it, and it is never part of the code, the skills or the sample cards.
 - Card fields: title, what it is, examples, evidence, source or proof, KPIs, impact inputs and result, status, priority, notes.
 
@@ -194,6 +197,7 @@ The super admin account has its own area, hidden from every company user.
 - **"Log in as" goes through the front door:** each company has a built-in support user, marked "Platform support" and visible to that company's admin. "Log in as" starts an ordinary session as that support user, under the same company setting and isolation as any user, with company-admin rights (the owner wants full rights for now, for testing and fine-tuning). The super admin confirms each "log in as" with their second factor. There is no special read-everything path anywhere.
 - **Release checks (a failure blocks the release):** the console's role has zero permissions on the company data database; it cannot use any company key; a "log in as" session for company A cannot read company B.
 - **Later, if a client demands it:** a separate database per company.
+- **Default cards:** the editor for the starting cards of new companies (section 11). It stores the set in the control database, separate from every company's own data.
 - **Usage limits per company (settings visible and editable only by the super admin):**
   - tokens: a limit per day, per week and per month;
   - rows: a maximum number of rows returned per query.
@@ -229,3 +233,4 @@ The super admin account has its own area, hidden from every company user.
 - Connector calls go through a server wrapper that stores results and shows the AI only a summary and sample.
 - Request budgets per connection, a queue per chat thread, and an assumptions page per company.
 - Excel export is built by the server from stored results, not by the AI. Plain workbooks in v1.
+- Default card set: edited by the super admin, copied into a company only at creation; later edits don't change existing companies.
