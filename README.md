@@ -45,6 +45,16 @@ Every reset clears the authenticator, its failure count and lock, ends the user'
 - Re-inviting a removed user to the same company is allowed; accepting reactivates the same account with the new password (authenticator cleared). An address belonging to another company, active or removed, gets the usual response and no invitation.
 - Suspending a company ends its sessions; unsuspending (`POST /console/companies/:id/unsuspend`) lets its users sign in again but does not revive old sessions.
 
+## Import an existing board
+
+A one-off command writes an exported board (JSON, `{ "cards": [...] }` with the current board's field names) as one company's cards, through that company's row-level security:
+
+```
+npm run import-board -- --company "VertexLumia" --file /path/export.json [--replace] [--rename OldName=NewName]
+```
+
+Every card is checked before anything is written. It refuses when the company already has cards unless `--replace` is given. `--rename` replaces a word (whole word, any case) in every text field. The export holds company content: never commit it, and delete it from the server after importing.
+
 ## CI
 
 `.github/workflows/ci.yml` runs type checking and the full test suite, including the cross-company isolation suite (`tests/isolation/`), against Postgres 16 on every push and pull request. To make a failing run block merges, the owner must enable branch protection on `main` in GitHub settings (Settings, Branches) and require the `CI / test` status check. That setting cannot be made from the repository.

@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "migrate": "tsx scripts/migrate.ts",
     "start": "tsx src/server.ts",
-    "seed": "tsx scripts/seed-super-admin.ts"
+    "seed": "tsx scripts/seed-super-admin.ts",
+    "import-board": "tsx scripts/import-board.ts"
   },
   "dependencies": {
     "@aws-sdk/client-sesv2": "^3.1191.0",
