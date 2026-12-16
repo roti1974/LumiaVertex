@@ -75,6 +75,10 @@ Each company chooses which of its systems to connect: none, one or several (Conn
 
 Secrets are encrypted with a key per company derived from `CONNECTOR_ENC_KEY` and are never shown again (last 4 characters only). Tools that look like they change data are listed but cannot be allowed. Each connection has a request budget per minute and per day. "Build profile" saves aggregates only (objects, fields, how full they are, pick-list values, counts), and the masking table per field starts from the defaults in design section 15.
 
+## Keeping the server up
+
+On the server, in the app folder, run once: `bash scripts/install-server-care.sh main`. It deploys the branch now, makes systemd restart the app whenever it stops, installs auto-deploy (new commits on the checked-out branch every 2 minutes, with migrations, restart, health check and rollback) and a watchdog that restarts the app if it stops answering for a minute. `bash scripts/status.sh` shows the branch, deployed commit, service state and the last deploy and watchdog logs.
+
 ## CI
 
 `.github/workflows/ci.yml` runs type checking and the full test suite, including the cross-company isolation suite (`tests/isolation/`), against Postgres 16 on every push and pull request. To make a failing run block merges, the owner must enable branch protection on `main` in GitHub settings (Settings, Branches) and require the `CI / test` status check. That setting cannot be made from the repository.
