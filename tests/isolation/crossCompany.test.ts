@@ -71,6 +71,8 @@ let globexId: string;
 beforeAll(async () => {
   env = await makeTestEnv();
   await env.app.ready();
+  // These suites assert exact card lists, so new companies start with an empty default set.
+  await env.pools.consoleControl.query('delete from default_cards');
   acmeId = (await createCompany(env.pools.control, env.clock, { name: 'Acme' })).companyId;
   globexId = (await createCompany(env.pools.control, env.clock, { name: 'Globex' })).companyId;
   actors.aAdmin = await seedAndLogin(acmeId, 'company_admin', 'acme.test');

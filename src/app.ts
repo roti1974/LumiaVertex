@@ -8,6 +8,7 @@ import { sessionPlugin } from './auth/sessions.js';
 import { authRoutes } from './routes/auth.js';
 import { loginAsRoutes } from './console/loginAs.js';
 import { consoleRoutes } from './console/routes.js';
+import { defaultCardRoutes } from './console/defaultCards.js';
 import { resetTotpRoutes } from './console/resetTotp.js';
 import { registerStatic } from './http/static.js';
 import { meRoutes } from './routes/me.js';
@@ -62,6 +63,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     mailer: deps.mailer,
     config: deps.config,
   });
+  app.register(defaultCardRoutes, { db: deps.pools.consoleControl, clock: deps.clock });
   app.register(loginAsRoutes, { authDb: deps.pools.control, clock: deps.clock, config: deps.config });
   app.register(resetTotpRoutes, {
     consoleDb: deps.pools.consoleControl,

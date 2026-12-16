@@ -40,6 +40,8 @@ beforeAll(async () => {
   saId = await mkUser(null, 'super_admin');
   saSecret = (await storeNewSecret(db(), saId, env.cfg.totpEncKey))!;
   await db().query('update users set totp_enabled = true where id = $1', [saId]);
+  // These suites assert exact card lists, so new companies start with an empty default set.
+  await env.pools.consoleControl.query('delete from default_cards');
   A = await mkCompany('Acme');
   B = await mkCompany('Globex');
   await withCompany(env.pools.data, A.companyId, (c) => c.query("insert into cards (company_id, title) values ($1, 'a-card')", [A.companyId]));
