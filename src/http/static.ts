@@ -19,4 +19,6 @@ export function registerStatic(app: FastifyInstance): void {
     reply.header('referrer-policy', 'no-referrer');
   });
   app.register(fastifyStatic, { root: PUBLIC_DIR });
+  // Invitation emails link to /invite/<token>; the page shell reads the token and moves it into the hash route.
+  app.get('/invite/:token', (_req, reply) => reply.sendFile('index.html'));
 }

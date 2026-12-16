@@ -36,9 +36,10 @@ describe('GET /me', () => {
   it('describes a company member', async () => {
     const c = await createCompany(db(), env.clock, { name: 'Acme' });
     const u = await mkUser(c.companyId, 'member', true);
-    const { token } = await createSession(db(), env.clock, { userId: u.id });
+    const { token, session } = await createSession(db(), env.clock, { userId: u.id });
     const r = await env.app.inject({ method: 'GET', url: '/me', ...cookie(token) });
     expect(r.statusCode).toBe(200);
+    expect(r.json().csrfToken).toBe(session.csrfToken);
     expect(r.json()).toEqual({
       email: u.email,
       role: 'member',
@@ -46,6 +47,7 @@ describe('GET /me', () => {
       companyName: 'Acme',
       acting: null,
       totpEnabled: true,
+      csrfToken: expect.any(String),
     });
   });
 
@@ -60,6 +62,7 @@ describe('GET /me', () => {
       companyName: null,
       acting: null,
       totpEnabled: false,
+      csrfToken: expect.any(String),
     });
   });
 

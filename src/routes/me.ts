@@ -1,7 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from '../db/pools.js';
 
-/** GET /me: who the current session is, for the front end shell. */
+/**
+ * GET /me: who the current session is, for the front end shell. Also returns the session's CSRF token so a
+ * reloaded page (which keeps the token only in memory) can make changes again; only same-origin script can read it.
+ */
 export async function meRoutes(app: FastifyInstance, opts: { control: Pool }): Promise<void> {
   const { control } = opts;
 
@@ -29,6 +32,7 @@ export async function meRoutes(app: FastifyInstance, opts: { control: Pool }): P
       companyName: row.company_name,
       acting: s.actingSuperAdminId && row.acting_email ? { superAdminEmail: row.acting_email } : null,
       totpEnabled: row.totp_enabled,
+      csrfToken: s.csrfToken,
     };
   });
 }

@@ -74,6 +74,7 @@ describe('access', () => {
       ['DELETE', '/console/ai-settings/api-key'],
       ['PUT', '/console/ai-settings/default-model'],
       ['PUT', `/console/companies/${A.companyId}/model`],
+      ['GET', `/console/companies/${A.companyId}/model`],
     ];
     for (const [m, u] of routes) {
       expect((await call(m, u, {}, ca)).statusCode, `${m} ${u}`).toBe(404);
@@ -253,6 +254,8 @@ describe('ai settings', () => {
     expect((await getAiSettingsForCompany(db(), A.companyId, k)).model).toBe('claude-opus-4.1');
     expect((await call('PUT', `/console/companies/${A.companyId}/model`, { model: 'claude-haiku-4-5' })).statusCode).toBe(200);
     expect((await getAiSettingsForCompany(db(), A.companyId, k)).model).toBe('claude-haiku-4-5');
+    expect((await call('GET', `/console/companies/${A.companyId}/model`)).json()).toEqual({ model: 'claude-haiku-4-5' });
+    expect((await call('GET', `/console/companies/${B.companyId}/model`)).json()).toEqual({ model: null });
     expect((await getAiSettingsForCompany(db(), B.companyId, k)).model).toBe('claude-opus-4.1');
     expect((await call('PUT', `/console/companies/${A.companyId}/model`, { model: null })).statusCode).toBe(200);
     expect((await getAiSettingsForCompany(db(), A.companyId, k)).model).toBe('claude-opus-4.1');

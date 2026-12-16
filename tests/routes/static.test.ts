@@ -31,6 +31,13 @@ describe('static front end', () => {
     expectHeaders(r.headers);
   });
 
+  it('serves the app shell for invitation links', async () => {
+    const r = await env.app.inject({ method: 'GET', url: '/invite/some-token' });
+    expect(r.statusCode).toBe(200);
+    expect(r.body).toContain('<title>VertexLumia</title>');
+    expectHeaders(r.headers);
+  });
+
   it('serves the stylesheet', async () => {
     const r = await env.app.inject({ method: 'GET', url: '/css/app.css' });
     expect(r.statusCode).toBe(200);
