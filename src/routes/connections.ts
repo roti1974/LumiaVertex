@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
@@ -26,7 +26,7 @@ import {
 import { KINDS, type ConnectionKind, type ProfileSample, type SystemProfile, type ToolInfo } from '../connectors/types.js';
 import { defaultMode, MASK_MODES, type MaskMode } from '../connections/masking.js';
 import { getAiSettingsForCompany } from '../aiSettings.js';
-import { draftDictionary, planDictionaryRead, suggestIndustry, summarizeDictionarySample } from '../connections/dictionaryAi.js';
+import { draftCrossSystemMapping, draftDictionary, planDictionaryRead, suggestIndustry, summarizeDictionarySample, type SystemMappingEvidence } from '../connections/dictionaryAi.js';
 import { industryOptions, loadDictionaryTemplates } from '../connections/dictionaryTemplates.js';
 
 type CompanySession = Session & { companyId: string };
@@ -103,6 +103,12 @@ function dictionarySample(size: number, masks: MaskOverrides, selection?: Map<st
     },
   };
   return { sampling, samples };
+}
+
+function profileForModel(profile: SystemProfile, sampling: ProfileSample): SystemProfile {
+  return { ...profile, objects: profile.objects.map((object) => ({
+    ...object, fields: object.fields.map(({ values, ...field }) => sampling.canRead(object.name, field) && values ? { ...field, values } : field),
+  })) };
 }
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -262,7 +268,7 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
       const allowed = new Set(row.allowed_tools);
       if (isHostedMcp(row)) return withHostedMcp(s, row, send, (creds) => profileMcp(send, creds, sample, allowed));
       if (kind === 'hubspot') {
-        const scoped = sample && { ...sample, includeObject: (object: string) =>
+        const scoped = sample && { ...sample, includeRelationships: allowed.has('hubspot_get_associations'), includeObject: (object: string) =>
           allowed.has(`hubspot_search_${object}`) && (sample.includeObject?.(object) ?? true) };
         return profileHubspot(send, secrets<{ token: string }>(row, s.companyId).token, scoped);
       }
@@ -313,9 +319,10 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
 
   async function requireNewDictionaryReview(client: PoolClient, kind: ConnectionKind) {
     await client.query(
-      `update connection_dictionaries set reviewed_at = null, reviewed_by = null, draft = null, drafted_at = null
+      `update connection_dictionaries set reviewed_at = null, reviewed_by = null, draft = null, draft_instructions = null, drafted_at = null
        where connection_id = (select id from connections where kind = $1)`, [kind],
     );
+    await client.query('delete from cross_system_mappings');
   }
 
   async function dictionaryOptions() {
@@ -334,6 +341,74 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
        from connection_dictionary_settings where connection_id = $1`, [connectionId],
     )
   ).rows[0] ?? null;
+
+  // The database claim coordinates connection checks across requests and processes.
+  async function generateSystemMapping(s: CompanySession, refresh: boolean) {
+    const runId = randomUUID();
+    const ai = await getAiSettingsForCompany(control, s.companyId, config.settingsEncKey);
+    if (!ai.apiKey) return;
+    const sources = await withCompany(data, s.companyId, async (client) => {
+      const { rows } = await client.query<{
+        id: string; kind: ConnectionKind; profile: SystemProfile | null; dictionary: string | null; instructions: string | null;
+      }>(
+        `select c.id, c.kind, p.profile,
+                case when d.reviewed_at is not null then d.dictionary else d.draft end as dictionary,
+                case when d.reviewed_at is not null then d.instructions else d.draft_instructions end as instructions
+         from connections c left join connection_dictionaries d on d.company_id = c.company_id and d.connection_id = c.id
+         left join system_profiles p on p.company_id = c.company_id and p.kind = c.kind
+         where c.last_test_ok is true order by c.kind`,
+      );
+      if (rows.length < 2) return [];
+      const claim = await client.query(
+        `insert into cross_system_mappings (company_id, run_id, started_at) values ($1, $2, $3)
+         on conflict (company_id) do update set run_id = excluded.run_id, started_at = excluded.started_at
+         where (cross_system_mappings.run_id is null or cross_system_mappings.started_at < $3 - interval '10 minutes')
+           and ($4 or (cross_system_mappings.draft is null and cross_system_mappings.approved is null
+             and (cross_system_mappings.last_error_at is null or cross_system_mappings.last_error_at < $3 - interval '5 minutes')))`,
+        [s.companyId, runId, clock.now(), refresh],
+      );
+      if (!claim.rowCount) return [];
+      return Promise.all(rows.map(async (row) => ({ ...row,
+        settings: await loadDictionarySettings(client, row.id), masks: await loadMaskOverrides(client, row.kind),
+      })));
+    });
+    if (!sources.length) return;
+    try {
+      const systems: SystemMappingEvidence[] = [];
+      for (const source of sources) {
+        const { sampling, samples } = dictionarySample(source.settings?.sampleSize ?? 20, source.masks);
+        let profile: SystemProfile;
+        let coverageNote: string | null = null;
+        try {
+          profile = await runProfile(s, source.kind, sampling);
+        } catch (error) {
+          if (!(error instanceof ConnectorError)) throw error;
+          profile = source.profile ?? { objects: [] };
+          coverageNote = source.profile ? 'Live sampling failed. Schema is from the saved profile.' : 'Live sampling failed and no saved profile is available.';
+        }
+        systems.push({ system: source.kind, industry: source.settings?.industry ?? '', subIndustry: source.settings?.subIndustry ?? '',
+          companyInstructions: source.settings?.instructions ?? '', dictionary: source.dictionary, internalInstructions: source.instructions,
+          profile: profileForModel(profile, sampling), samples, coverageNote });
+      }
+      const draft = await draftCrossSystemMapping({ apiKey: ai.apiKey, model: ai.model }, systems);
+      await withCompany(data, s.companyId, (client) => client.query(
+        `update cross_system_mappings set draft = $1, drafted_at = $2, run_id = null, started_at = null, last_error_at = null
+         where run_id = $3`, [draft, clock.now(), runId],
+      ));
+    } catch {
+      await withCompany(data, s.companyId, (client) => client.query(
+        `update cross_system_mappings set run_id = null, started_at = null, last_error_at = $1 where run_id = $2`, [clock.now(), runId],
+      ));
+    }
+  }
+
+  const mappingJobs = new Set<Promise<void>>();
+  app.addHook('onClose', async () => { await Promise.allSettled(mappingJobs); });
+  function scheduleSystemMapping(s: CompanySession, refresh = false) {
+    const job = generateSystemMapping(s, refresh).catch(() => app.log.warn('Cross-system mapping job could not start'));
+    mappingJobs.add(job);
+    void job.finally(() => mappingJobs.delete(job));
+  }
 
   app.get('/connections/:kind/dictionary-settings', async (req, reply) => {
     const s = requireCompany(req, reply);
@@ -429,10 +504,8 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
       return fail(reply, error);
     }
     // Keep private samples transient and only send selected field values to the model.
-    const modelProfile = { ...profile, objects: profile.objects.map((object) => ({
-      ...object, fields: object.fields.map(({ values, ...field }) => sampling.canRead(object.name, field) && values ? { ...field, values } : field),
-    })) };
-    let draft: string;
+    const modelProfile = profileForModel(profile, sampling);
+    let draft: Awaited<ReturnType<typeof draftDictionary>>;
     try {
       draft = await draftDictionary({ apiKey: ai.apiKey, model: ai.model }, {
         industry, subIndustry, companyInstructions: instructions, template, profile: modelProfile, samples,
@@ -445,14 +518,15 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
       const settings = await loadDictionarySettings(client, source.row.id);
       if (!row.rowCount || JSON.stringify(settings) !== JSON.stringify(source.settings)) return false;
       await client.query(
-        `insert into connection_dictionaries (company_id, connection_id, industry, sub_industry, dictionary, instructions, draft, drafted_at)
-         values ($1, $2, $3, $4, '', $5, $6, $7) on conflict (company_id, connection_id)
-         do update set draft = excluded.draft, drafted_at = excluded.drafted_at`,
-        [s.companyId, source.row.id, industry, subIndustry, template?.instructions ?? '', draft, clock.now()],
+        `insert into connection_dictionaries (company_id, connection_id, industry, sub_industry, dictionary, instructions, draft, draft_instructions, drafted_at)
+         values ($1, $2, $3, $4, '', $5, $6, $7, $8) on conflict (company_id, connection_id)
+         do update set draft = excluded.draft, draft_instructions = excluded.draft_instructions, drafted_at = excluded.drafted_at`,
+        [s.companyId, source.row.id, industry, subIndustry, template?.instructions ?? '', draft.dictionary, draft.instructions, clock.now()],
       );
       return true;
     });
     if (!saved) return reply.code(409).send({ error: 'connection_changed' });
+    scheduleSystemMapping(s, true);
     return { ok: true };
   });
 
@@ -474,7 +548,10 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
         'select dictionary, instructions from connection_dictionaries where connection_id = $1 and reviewed_at is not null', [row.id],
       )).rows[0];
       if (!approved) return null;
-      return { row, approved, company: await loadDictionarySettings(client, row.id), masks: await loadMaskOverrides(client, kind) };
+      const mapping = (await client.query<{ approved: string }>(
+        'select approved from cross_system_mappings where reviewed_at is not null',
+      )).rows[0]?.approved ?? null;
+      return { row, approved, mapping, company: await loadDictionarySettings(client, row.id), masks: await loadMaskOverrides(client, kind) };
     });
     if (!source) return reply.code(409).send({ error: 'reviewed_mcp_dictionary_required' });
     const size = source.company?.sampleSize ?? 20;
@@ -492,7 +569,8 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
     try {
       const companyInstructions = source.company?.instructions ?? '';
       const plan = await planDictionaryRead(settings, { question, objects,
-        dictionary: source.approved.dictionary, internalInstructions: source.approved.instructions, companyInstructions });
+        dictionary: source.approved.dictionary, internalInstructions: source.approved.instructions, companyInstructions,
+        crossSystemMapping: source.mapping });
       const selection = new Map<string, Set<string>>();
       for (const item of plan) {
         const permitted = objects.find((object) => object.name === item.name);
@@ -597,6 +675,7 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
     await withCompany(data, s.companyId, async (c) => {
       await c.query('delete from connections where kind = $1', [kind]);
       await c.query('delete from system_profiles where kind = $1', [kind]);
+      await c.query('delete from cross_system_mappings');
       await record(c, s, kind, 'disconnected');
     });
     return { ok: true };
@@ -637,6 +716,7 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
       }
       await record(c, s, kind, 'tested', { ok: result.ok });
     });
+    if (result.ok) scheduleSystemMapping(s);
     return { ok: result.ok, message: result.message, accountLabel: result.accountLabel ?? null };
   });
 

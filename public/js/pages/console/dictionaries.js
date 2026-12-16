@@ -14,6 +14,7 @@ export async function render(root, ctx) {
     root.append(el('a', { href: `#/console/companies/${companyId}` }, 'Back to company'),
       el('h1', {}, 'Review connection dictionaries'));
     if (!list.connections.length) root.append(el('p', {}, 'This company has no connections.'));
+    if (list.connections.length > 1) root.append(mappingEditor(list.mapping, `/console/companies/${companyId}/cross-system-mapping`));
     for (const connection of list.connections) {
       const section = el('section', { class: 'panel' }, el('h2', {}, names[connection.kind]));
       if (connection.accountLabel) section.append(el('p', {}, connection.accountLabel));
@@ -45,6 +46,40 @@ export async function render(root, ctx) {
         libraryMessage.show('Base template saved.', 'notice');
       })));
   }
+}
+
+function mappingEditor(mapping, path) {
+  const panel = el('section', { class: 'panel' }, el('h2', {}, 'Cross-system mapping'));
+  if (!mapping?.draft) {
+    panel.append(el('p', {}, mapping?.generating ? 'The AI is mapping the connected systems. Refresh this page to check for a draft.'
+      : mapping?.lastErrorAt ? 'The AI could not build a mapping. Check that at least two systems expose object schemas, then regenerate a connection dictionary.'
+        : 'A draft is generated when at least two systems have passed their connection checks and AI is configured.'));
+    return panel;
+  }
+  const msg = messageBox();
+  const status = el('p', {}, mapping.reviewedAt ? `Last reviewed ${formatDate(mapping.reviewedAt)}` : 'Review needed');
+  const markdown = el('textarea', { required: true, maxlength: 40000, rows: 14 }, mapping.approved ?? mapping.draft);
+  const save = el('button', { type: 'submit', class: 'primary' }, 'Save approved mapping');
+  panel.append(status,
+    el('details', {}, el('summary', {}, `AI draft · ${formatDate(mapping.draftedAt)}`), el('pre', {}, mapping.draft),
+      el('button', { type: 'button', onclick: () => {
+        if (markdown.value !== mapping.draft && !window.confirm('Replace the editor text with the latest mapping draft?')) return;
+        markdown.value = mapping.draft;
+      } }, 'Copy draft into editor')),
+    el('form', { class: 'stack', onsubmit: async (event) => {
+      event.preventDefault();
+      save.disabled = true;
+      try {
+        const result = await api('PUT', path, { markdown: markdown.value.trim() });
+        status.textContent = `Last reviewed ${formatDate(result.reviewedAt)}`;
+        msg.show('Mapping saved.', 'notice');
+      } catch {
+        msg.show('Could not save the mapping. Refresh the page and check that the systems are still connected.');
+      } finally {
+        save.disabled = false;
+      }
+    } }, field('Approved mapping (Markdown)', markdown), save, msg.node));
+  return panel;
 }
 
 function profileView(connection) {
@@ -82,9 +117,12 @@ function editor(current, templates, path, onTemplateSaved) {
     instructions.value = template.instructions;
   } }, 'Copy base into editor');
   const useDraft = current?.draft ? el('details', {}, el('summary', {}, `AI draft · ${formatDate(current.draftedAt)}`),
-    el('pre', {}, current.draft), el('button', { type: 'button', onclick: () => {
-      if (dictionary.value && !window.confirm('Replace the dictionary in this editor with the draft?')) return;
+    el('h3', {}, 'Draft dictionary'), el('pre', {}, current.draft),
+    current.draftInstructions ? el('div', {}, el('h3', {}, 'Draft instructions'), el('pre', {}, current.draftInstructions)) : null,
+    el('button', { type: 'button', onclick: () => {
+      if ((dictionary.value || (current.draftInstructions && instructions.value)) && !window.confirm('Replace the editor text with the AI draft?')) return;
       dictionary.value = current.draft;
+      if (current.draftInstructions) instructions.value = current.draftInstructions;
     } }, 'Copy draft into editor')) : null;
   base.addEventListener('change', () => { load.disabled = base.value === ''; });
   const save = el('button', { type: 'submit', class: 'primary' }, onTemplateSaved ? 'Save base template' : 'Save reviewed dictionary');

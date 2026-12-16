@@ -39,17 +39,17 @@ export async function dictionaryRoutes(app: FastifyInstance, { db, data, clock }
   app.get('/console/companies/:id/connection-dictionaries', async (req, reply) => {
     const parsed = companyParams.safeParse(req.params);
     if (!parsed.success) return reply.code(404).send({ error: 'not_found' });
-    const connections = await withCompany(data, parsed.data.id, async (client) => {
+    return withCompany(data, parsed.data.id, async (client) => {
       const { rows } = await client.query<{
         id: string; kind: ConnectionKind; accountLabel: string | null;
         profile: SystemProfile | null; builtAt: Date | null;
         industry: string | null; subIndustry: string | null; dictionary: string | null;
-        instructions: string | null; reviewedAt: Date | null; draft: string | null; draftedAt: Date | null;
+        instructions: string | null; reviewedAt: Date | null; draft: string | null; draftInstructions: string | null; draftedAt: Date | null;
         companyInstructions: string | null;
       }>(
         `select c.id, c.kind, c.account_label as "accountLabel", p.profile, p.built_at as "builtAt",
                 coalesce(d.industry, s.industry) as industry, coalesce(d.sub_industry, s.sub_industry) as "subIndustry",
-                d.dictionary, d.instructions, d.reviewed_at as "reviewedAt", d.draft, d.drafted_at as "draftedAt",
+                d.dictionary, d.instructions, d.reviewed_at as "reviewedAt", d.draft, d.draft_instructions as "draftInstructions", d.drafted_at as "draftedAt",
                 s.instructions as "companyInstructions"
          from connections c
          left join system_profiles p on p.company_id = c.company_id and p.kind = c.kind
@@ -57,9 +57,26 @@ export async function dictionaryRoutes(app: FastifyInstance, { db, data, clock }
          left join connection_dictionary_settings s on s.company_id = c.company_id and s.connection_id = c.id
          order by c.kind`,
       );
-      return rows;
+      const { rows: [mapping] } = await client.query(
+        `select draft, drafted_at as "draftedAt", approved, reviewed_at as "reviewedAt",
+                (run_id is not null) as generating, last_error_at as "lastErrorAt" from cross_system_mappings`,
+      );
+      return { connections: rows, mapping: mapping ?? null };
     });
-    return { connections };
+  });
+
+  app.put('/console/companies/:id/cross-system-mapping', async (req, reply) => {
+    const params = companyParams.safeParse(req.params);
+    const parsed = z.object({ markdown: text }).strict().safeParse(req.body);
+    if (!params.success) return reply.code(404).send({ error: 'not_found' });
+    if (!parsed.success) return reply.code(400).send({ error: 'invalid_request' });
+    const reviewedAt = clock.now();
+    const saved = await withCompany(data, params.data.id, (client) => client.query(
+      `update cross_system_mappings set approved = $1, reviewed_at = $2, reviewed_by = $3
+       where drafted_at is not null`, [parsed.data.markdown, reviewedAt, req.session!.userId],
+    ));
+    if (!saved.rowCount) return reply.code(409).send({ error: 'mapping_draft_required' });
+    return { reviewedAt };
   });
 
   app.put('/console/companies/:id/connection-dictionaries/:connectionId', async (req, reply) => {

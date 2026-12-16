@@ -82,5 +82,24 @@ export async function profileHubspot(send: Send, token: string, sample?: Profile
     }
     objects.push(o);
   }
-  return { objects };
+  const relationships: NonNullable<SystemProfile['relationships']> = [];
+  if (sample?.includeRelationships) {
+    for (const [index, from] of objects.entries()) {
+      for (const to of objects.slice(index + 1)) {
+        try {
+          const labels = await getJson<{ results?: Array<{ typeId?: unknown; label?: unknown }> }>(send, {
+            url: `${HUBSPOT_API}/crm/v4/associations/${from.name}/${to.name}/labels`, headers: auth(token),
+          });
+          for (const entry of labels.results ?? []) {
+            if (typeof entry.typeId !== 'number') continue;
+            relationships.push({ fromObject: from.name, toObject: to.name, typeId: entry.typeId,
+              label: typeof entry.label === 'string' ? entry.label.slice(0, 200) : null });
+          }
+        } catch (error) {
+          if (!(error instanceof ConnectorError && ['not_found', 'forbidden'].includes(error.code))) throw error;
+        }
+      }
+    }
+  }
+  return relationships.length ? { objects, relationships } : { objects };
 }

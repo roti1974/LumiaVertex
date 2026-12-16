@@ -36,6 +36,7 @@ export interface ProfileObject {
 export interface SystemProfile {
   objects: ProfileObject[];
   tools?: ToolInfo[];
+  relationships?: Array<{ fromObject: string; toObject: string; typeId: number; label: string | null }>;
 }
 
 export interface TestResult {
@@ -44,6 +45,7 @@ export interface TestResult {
 
 export interface ProfileSample {
   size: number;
+  includeRelationships?: boolean;
   includeObject?(object: string): boolean;
   canRead(object: string, field: Pick<ProfileField, 'name' | 'type' | 'freeText'>): boolean;
   capture(object: string, fields: string[], records: Array<Record<string, unknown>>): void;

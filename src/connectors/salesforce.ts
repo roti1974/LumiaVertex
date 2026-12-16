@@ -153,7 +153,17 @@ export async function profileSalesforce(
   sampling?: import('./types.js').ProfileSample,
 ): Promise<SystemProfile> {
   const objects: ProfileObject[] = [];
-  for (const obj of OBJECTS) {
+  const names: string[] = [...OBJECTS];
+  if (sampling) {
+    try {
+      const index = await sfCall<{ sobjects?: Array<{ name?: string; queryable?: boolean }> }>(send, app, creds, '/sobjects', onRefresh);
+      names.push(...(index.sobjects ?? []).filter((item) => item.queryable === true && /^[A-Za-z][A-Za-z0-9_]*__c$/.test(item.name ?? ''))
+        .slice(0, 12).map((item) => item.name!));
+    } catch (error) {
+      if (!(error instanceof ConnectorError && ['forbidden', 'not_found'].includes(error.code))) throw error;
+    }
+  }
+  for (const obj of names) {
     if (sampling?.includeObject && !sampling.includeObject(obj)) continue;
     let d: Describe;
     try {
