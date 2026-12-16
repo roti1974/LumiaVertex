@@ -32,9 +32,11 @@ def document_excerpt(path):
 
 
 metrics = []
+workbook_catalog = []
 for path in workbooks:
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
+        workbook_catalog.append({"file": path.name, "sheets": wb.sheetnames})
         if "11 Opportunity list" not in wb.sheetnames:
             continue
         sheet = wb["11 Opportunity list"]
@@ -85,6 +87,7 @@ context = {
     "board": {key: board.get(key) for key in ("intro", "foot", "flowIntro", "flow")},
     "documents": [{"name": path.name, "text": document_excerpt(path)} for path in documents],
     "metrics": metrics,
+    "workbooks": workbook_catalog,
 }
 assert metrics, "No supported worksheet metrics found"
 print(json.dumps({"cards": board["items"], "context": context,

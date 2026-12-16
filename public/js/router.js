@@ -19,6 +19,7 @@ export const ROUTES = [
   { path: '/connections', module: './pages/connections.js', access: 'company' },
   { path: '/console/companies', module: './pages/console/companies.js', access: 'console' },
   { path: '/console/companies/:id', module: './pages/console/companyDetail.js', access: 'console' },
+  { path: '/console/base-company', module: './pages/console/baseCompany.js', access: 'console' },
   { path: '/console/ai', module: './pages/console/aiSettings.js', access: 'console' },
   { path: '/console/skills', module: './pages/console/skills.js', access: 'console' },
   { path: '/console/limits', module: './pages/console/defaultLimits.js', access: 'console' },

@@ -44,7 +44,8 @@ export async function render(root, ctx) {
           await load();
           return r;
         } catch (e) {
-          msg.show(e.status === 409 ? 'That email already has an account.' : 'Could not create the company.');
+          if (e.error === 'base_company_reserved') msg.show('Use Base Company in the super-admin navigation to import its reference library.');
+          else msg.show(e.status === 409 ? 'That email already has an account.' : 'Could not create the company.');
         }
       },
     }, el('h2', {}, 'New company'), field('Company name', name), field('First admin email', adminEmail), el('button', { type: 'submit', class: 'primary' }, 'Create company'));

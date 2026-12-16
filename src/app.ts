@@ -14,6 +14,7 @@ import { testApiKeyRoutes, type KeyChecker } from './console/testApiKey.js';
 import { resetTotpRoutes } from './console/resetTotp.js';
 import { approvalRoutes } from './console/approvals.js';
 import { skillRoutes } from './console/skills.js';
+import { baseCompanyRoutes } from './console/baseCompany.js';
 import { registerStatic } from './http/static.js';
 import { meRoutes } from './routes/me.js';
 import { cardRoutes } from './routes/cards.js';
@@ -89,6 +90,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   app.register(defaultCardRoutes, { db: deps.pools.consoleControl, clock: deps.clock });
   app.register(dictionaryRoutes, { db: deps.pools.consoleControl, data: deps.pools.data, clock: deps.clock });
   app.register(approvalRoutes, { db: deps.pools.consoleControl, clock: deps.clock });
+  app.register(baseCompanyRoutes, { pools: deps.pools, clock: deps.clock, key: deps.config.connectorEncKey });
   app.register(skillRoutes, {
     db: deps.pools.consoleControl, control: deps.pools.control, clock: deps.clock, settingsKey: deps.config.settingsEncKey,
   });

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Clock } from '../clock.js';
 import type { Config } from '../config.js';
 import { createCompany } from '../companies.js';
+import { BASE_NAME } from '../cards/baseCompany.js';
 import { encryptSecret } from '../crypto/gcm.js';
 import type { Pool } from '../db/pools.js';
 import { sendInBackground, type Mailer } from '../mail/mailer.js';
@@ -142,6 +143,7 @@ export async function consoleRoutes(app: FastifyInstance, opts: ConsoleDeps): Pr
     const parsed = createBody.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_request' });
     const { name, adminEmail } = parsed.data;
+    if (name.toLowerCase() === BASE_NAME.toLowerCase()) return reply.code(400).send({ error: 'base_company_reserved' });
     const exists = await db.query<{ status: string }>('select status from users where lower(email) = $1', [adminEmail]);
     const found = exists.rows[0];
     // Only an active account produces 409; a removed account elsewhere takes the silent path below.
