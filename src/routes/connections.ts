@@ -592,6 +592,9 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
     }
   });
 
+  const oauthCallback = (provider: 'hubspot' | 'salesforce') =>
+    `${config.appBaseUrl}/connections/${provider}/callback`;
+
   app.get('/connections', async (req, reply) => {
     const s = requireCompany(req, reply);
     if (!s) return reply;
@@ -600,7 +603,14 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
       for (const k of KINDS) out.push(await publicView(c, s, k, await getRow(c, k)));
       return out;
     });
-    return { connections, salesforceAvailable: config.salesforce !== null, hubspotOAuthAvailable: Boolean(config.hubspotMcp), canEdit: s.role === 'company_admin' };
+    const canEdit = s.role === 'company_admin';
+    return {
+      connections,
+      salesforceAvailable: config.salesforce !== null,
+      hubspotOAuthAvailable: Boolean(config.hubspotMcp),
+      canEdit,
+      ...(canEdit ? { oauthCallbacks: { hubspot: oauthCallback('hubspot'), salesforce: oauthCallback('salesforce') } } : {}),
+    };
   });
 
   app.put('/connections/hubspot', async (req, reply) => {
@@ -896,7 +906,7 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
   // ---- OAuth sign-in ----
   for (const provider of ['salesforce', 'hubspot'] as const) {
     const startPath = `/connections/${provider}`;
-    const redirectUri = `${config.appBaseUrl}${startPath}/callback`;
+    const redirectUri = oauthCallback(provider);
     const available = () => provider === 'salesforce' ? config.salesforce : config.hubspotMcp;
 
     app.post(`${startPath}/start`, async (req, reply) => {

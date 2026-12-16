@@ -183,6 +183,11 @@ tr.clickable:hover { background: #f8f9fb; }
 .conn-body .inline-form { margin-top: 0.75rem; }
 .conn-details { margin-top: 0.75rem; }
 .conn-details > summary { cursor: pointer; color: var(--accent); }
+.conn-setup ol { padding-inline-start: 1.25rem; }
+.conn-setup li + li { margin-top: 0.65rem; }
+.conn-setup code { overflow-wrap: anywhere; }
+.conn-callback { margin-top: 0.5rem; }
+.conn-callback input { width: 100%; min-width: 0; }
 .conn-details h3 { font-size: 0.95rem; margin: 1rem 0 0.4rem; width: 100%; }
 .tools { border: 1px solid var(--border); border-radius: var(--radius); padding: 0.5rem 0.75rem; margin: 0.75rem 0 0; }
 .tool { display: block; margin: 0.3rem 0; overflow-wrap: anywhere; }
