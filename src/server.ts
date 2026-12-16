@@ -8,4 +8,5 @@ import { createMailer } from './mail/mailer.js';
 const config = loadConfig();
 const mailer = createMailer(config);
 const app = buildApp({ pools: createPools(config), clock: systemClock, mailer, config });
-await app.listen({ port: Number(process.env.PORT ?? 3000), host: '0.0.0.0' });
+// Listen on localhost unless HOST says otherwise; a reverse proxy (or an SSH tunnel) fronts the app.
+await app.listen({ port: Number(process.env.PORT ?? 3000), host: process.env.HOST ?? '127.0.0.1' });

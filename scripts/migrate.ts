@@ -38,15 +38,20 @@ export async function ensureRoles(client: RoleClient, pw: RolePasswords, opts: R
     const literal = (await client.query('select quote_literal($1) as l', [password])).rows[0].l;
     for (let attempt = 0; ; attempt++) {
       try {
-        const exists = await client.query('select 1 from pg_roles where rolname = $1', [name]);
+        const exists = await client.query<{ rolsuper: boolean; rolbypassrls: boolean; rolcanlogin: boolean }>(
+          'select rolsuper, rolbypassrls, rolcanlogin from pg_roles where rolname = $1',
+          [name],
+        );
         const attrs = `login nosuperuser nobypassrls`;
         if (!exists.rowCount) {
           if (!password) throw new Error(`no password configured for new role ${name}`);
           await client.query(`create role ${name} ${attrs} password ${literal}`);
-        } else if (opts.setExistingPasswords) {
-          await client.query(`alter role ${name} ${attrs} password ${literal}`);
         } else {
-          await client.query(`alter role ${name} ${attrs}`);
+          // Only touch attributes that are wrong: naming superuser/bypassrls at all needs a
+          // superuser, and a non-superuser admin role (CREATEROLE) must be able to re-run this.
+          const r = exists.rows[0]!;
+          if (r.rolsuper || r.rolbypassrls || !r.rolcanlogin) await client.query(`alter role ${name} ${attrs}`);
+          if (opts.setExistingPasswords) await client.query(`alter role ${name} password ${literal}`);
         }
         break;
       } catch (err) {

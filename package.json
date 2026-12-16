@@ -9,7 +9,9 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "migrate": "tsx scripts/migrate.ts"
+    "migrate": "tsx scripts/migrate.ts",
+    "start": "tsx src/server.ts",
+    "seed": "tsx scripts/seed-super-admin.ts"
   },
   "dependencies": {
     "@aws-sdk/client-sesv2": "^3.1191.0",
