@@ -16,6 +16,7 @@ const PROD = {
   CONSOLE_ROLE_PASSWORD: 'real-console-pw',
   TOTP_ENC_KEY: k('t'),
   SETTINGS_ENC_KEY: k('s'),
+  CONNECTOR_ENC_KEY: k('c'),
   SES_FROM: 'no-reply@example.test',
   SES_REGION: 'eu-west-1',
 };
@@ -25,6 +26,7 @@ const SECRETS = [
   'CONSOLE_ROLE_PASSWORD',
   'TOTP_ENC_KEY',
   'SETTINGS_ENC_KEY',
+  'CONNECTOR_ENC_KEY',
 ] as const;
 
 describe('config: APP_ENV', () => {

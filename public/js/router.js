@@ -1,6 +1,6 @@
 import { api, resetCsrf, setUnauthenticatedHandler } from './api.js';
 import { clear, el } from './dom.js';
-import { isCompanyAdmin, isConsoleUser, renderHeader } from './layout.js';
+import { isCompanyAdmin, isConsoleUser, renderHeader, showConnectionHealth } from './layout.js';
 
 /** Route table: pattern → page module and who may open it. */
 export const ROUTES = [
@@ -16,11 +16,13 @@ export const ROUTES = [
   { path: '/flow', module: './pages/flow.js', access: 'company' },
   { path: '/users', module: './pages/companyUsers.js', access: 'company_admin' },
   { path: '/history', module: './pages/loginHistory.js', access: 'company_admin' },
+  { path: '/connections', module: './pages/connections.js', access: 'company' },
   { path: '/console/companies', module: './pages/console/companies.js', access: 'console' },
   { path: '/console/companies/:id', module: './pages/console/companyDetail.js', access: 'console' },
   { path: '/console/ai', module: './pages/console/aiSettings.js', access: 'console' },
   { path: '/console/limits', module: './pages/console/defaultLimits.js', access: 'console' },
   { path: '/console/default-cards', module: './pages/console/defaultCards.js', access: 'console' },
+  { path: '/console/approvals', module: './pages/console/approvals.js', access: 'console' },
 ];
 
 /** Splits a hash like "#/invite/abc?x=1" into a route, its params and its query. */
@@ -108,7 +110,15 @@ export async function render() {
   if (!allowed(hit.route, me)) return navigate(me ? homeFor(me) : '#/login');
   if (me && SIGNED_OUT_ONLY.has(hit.route.path)) return navigate(homeFor(me));
 
+  // A card drawer belongs to the page it was opened from.
+  for (const o of document.querySelectorAll('.drawer-overlay')) o.remove();
   renderHeader(header, me, { onSignOut: signOut, current: `#${hit.path}` });
+  if (me && me.companyId && !isConsoleUser(me)) {
+    // Connection status stays visible in the header on every page.
+    api('GET', '/connections')
+      .then((r) => seq === renderSeq && showConnectionHealth(header, r.connections))
+      .catch(() => undefined);
+  }
   const page = await import(hit.route.module);
   if (seq !== renderSeq) return; // a newer navigation started meanwhile
   clear(root);

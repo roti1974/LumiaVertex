@@ -2,7 +2,7 @@
 
 A secure, multi-company web app that connects to each company's own business systems (for example HubSpot, Salesforce) and uses an AI agent to find bottlenecks, propose AI use cases per supply-chain stage, and work through roadmap cards with guided chat.
 
-Status: phase 0 (foundations) is merged; phase 1a (browser screens, the roadmap board, default cards and board import) is built on its branch.
+Status: phase 0 (foundations) is merged; phase 1a (browser screens, the roadmap board, default cards and board import) and phase 1b (connections to HubSpot, Salesforce and an operations system, system profile, masking settings) are built on their branch.
 
 - Design draft: [docs/design.md](docs/design.md)
 
@@ -15,7 +15,7 @@ Status: phase 0 (foundations) is merged; phase 1a (browser screens, the roadmap 
 
 ## Production settings
 
-Set `APP_ENV` explicitly: `production` everywhere except local development (`dev`) and tests (`test`). The server and scripts refuse to start when it is unset or not one of `dev`, `test`, `production`. Outside `dev`/`test` the server refuses to start when any of `APP_DATA_PASSWORD`, `APP_CONTROL_PASSWORD`, `CONSOLE_ROLE_PASSWORD`, `TOTP_ENC_KEY` or `SETTINGS_ENC_KEY` is missing or still set to its development default, when `PG_ADMIN_PASSWORD` is the development default, or when mail is not configured. Mail goes through Amazon SES v2: set `SES_FROM` and `SES_REGION` (or `AWS_REGION`); AWS credentials come from the standard provider chain. The console mailer (prints codes and links to stdout) is refused outside `dev`/`test`.
+Set `APP_ENV` explicitly: `production` everywhere except local development (`dev`) and tests (`test`). The server and scripts refuse to start when it is unset or not one of `dev`, `test`, `production`. Outside `dev`/`test` the server refuses to start when any of `APP_DATA_PASSWORD`, `APP_CONTROL_PASSWORD`, `CONSOLE_ROLE_PASSWORD`, `TOTP_ENC_KEY`, `SETTINGS_ENC_KEY` or `CONNECTOR_ENC_KEY` is missing or still set to its development default, when `PG_ADMIN_PASSWORD` is the development default, or when mail is not configured. Mail goes through Amazon SES v2: set `SES_FROM` and `SES_REGION` (or `AWS_REGION`); AWS credentials come from the standard provider chain. The console mailer (prints codes and links to stdout) is refused outside `dev`/`test`.
 
 The server does not need `PG_ADMIN_PASSWORD`; only the migration and break-glass scripts do.
 
@@ -64,6 +64,16 @@ npm run import-board -- --company "VertexLumia" --file /path/export.json [--repl
 ```
 
 Every card is checked before anything is written. It refuses when the company already has cards unless `--replace` is given. `--rename` replaces a word (whole word, any case) in every text field. The export holds company content: never commit it, and delete it from the server after importing.
+
+## Connections
+
+Each company chooses which of its systems to connect: none, one or several (Connections page, company admins). Every connection shows its status on its card and as a light beside "Connections" in the header on every page; admins can Check now, Reconnect or Remove. When an admin opens the page, connections not checked in the last 10 minutes are checked again.
+
+- **HubSpot:** a private app access token with read scopes.
+- **Salesforce:** sign-in with a connected app. Set `SALESFORCE_CLIENT_ID` and `SALESFORCE_CLIENT_SECRET` (and `SALESFORCE_LOGIN_URL` for a sandbox), and register `APP_BASE_URL` + `/connections/salesforce/callback` as the app's callback URL (OAuth scopes `api` and `refresh_token`, PKCE on). `APP_BASE_URL` must be the address in the browser, for example `http://localhost:4000` through the SSH tunnel.
+- **Operations system:** a remote MCP server address (https) and an optional read-only token. It is only called after the super admin approves that exact address (Console, Approvals).
+
+Secrets are encrypted with a key per company derived from `CONNECTOR_ENC_KEY` and are never shown again (last 4 characters only). Tools that look like they change data are listed but cannot be allowed. Each connection has a request budget per minute and per day. "Build profile" saves aggregates only (objects, fields, how full they are, pick-list values, counts), and the masking table per field starts from the defaults in design section 15.
 
 ## CI
 

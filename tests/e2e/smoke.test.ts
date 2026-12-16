@@ -151,6 +151,17 @@ describe('phase 1a smoke', () => {
       await page.getByText(text).first().waitFor();
       await shot(page, href.slice(2));
     }
+
+    // Connections: every system shows its status; none connected yet is a normal state.
+    await page.goto(`${base}/#/connections`);
+    await page.locator('[data-kind=operations] .conn-status').getByText('Not connected').waitFor();
+    await page.getByText('Other systems').waitFor();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.locator('[data-kind=operations] input[name=address]').fill('https://mcp.acme.test/mcp');
+    await page.locator('[data-kind=operations] button[type=submit]').click();
+    await page.locator('[data-kind=operations] .conn-status').getByText('Waiting for approval').waitFor();
+    await page.locator('.nav-connections .health-warn').waitFor();
+    await shot(page, 'connections');
     expect(problems).toEqual([]);
   }, 120_000);
 });

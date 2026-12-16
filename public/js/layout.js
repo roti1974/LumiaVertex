@@ -1,6 +1,6 @@
 import { clear, el } from './dom.js';
 
-export const COMING_NEXT = ['Play', 'Chat', 'Auto-discovery', 'Connections'];
+export const COMING_NEXT = ['Play', 'Chat', 'Auto-discovery'];
 
 export const isConsoleUser = (me) => !!me && me.role === 'super_admin' && !me.acting;
 export const isCompanyAdmin = (me) => !!me && me.role === 'company_admin';
@@ -21,9 +21,14 @@ export function renderHeader(header, me, { onSignOut, current } = {}) {
       link('#/console/default-cards', 'Default cards'),
       link('#/console/limits', 'Default limits'),
       link('#/console/ai', 'AI settings'),
+      link('#/console/approvals', 'Approvals'),
     );
   } else if (me.companyId) {
     nav.append(link('#/board', 'Board'));
+    const conn = link('#/connections', 'Connections');
+    conn.classList.add('nav-connections');
+    conn.prepend(el('span', { class: 'health-dot health-unknown', 'aria-hidden': 'true' }));
+    nav.append(conn);
     if (isCompanyAdmin(me)) nav.append(link('#/users', 'Users'), link('#/history', 'Login history'));
     for (const name of COMING_NEXT) {
       nav.append(
@@ -53,4 +58,29 @@ export function renderHeader(header, me, { onSignOut, current } = {}) {
     );
   }
   return header;
+}
+
+/**
+ * Summarises connection status for the header: green when every set-up connection works, amber when one
+ * needs attention, grey when none is set up.
+ */
+export function connectionHealth(connections) {
+  const set = connections.filter((c) => c.status !== 'not_connected');
+  const ok = set.filter((c) => c.status === 'connected').length;
+  const attention = set.length - ok;
+  if (!set.length) return { cls: 'health-none', text: 'No systems connected' };
+  const parts = [];
+  if (ok) parts.push(`${ok} connected`);
+  if (attention) parts.push(`${attention} need${attention === 1 ? 's' : ''} attention`);
+  return { cls: attention ? 'health-warn' : 'health-ok', text: parts.join(', ') };
+}
+
+export function showConnectionHealth(header, connections) {
+  const link = header.querySelector('.nav-connections');
+  if (!link) return;
+  const h = connectionHealth(connections);
+  const dot = link.querySelector('.health-dot');
+  if (dot) dot.className = `health-dot ${h.cls}`;
+  link.setAttribute('title', `Connections: ${h.text}`);
+  link.setAttribute('aria-label', `Connections: ${h.text}`);
 }
