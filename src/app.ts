@@ -1,0 +1,69 @@
+import Fastify, { type FastifyInstance } from 'fastify';
+import type { Clock } from './clock.js';
+import type { Config, TrustProxy } from './config.js';
+import type { Pools } from './db/pools.js';
+import { assertMailerAllowed, type Mailer } from './mail/mailer.js';
+import { AUTH_RATE_LIMIT, createIpLimiter } from './auth/limits.js';
+import { sessionPlugin } from './auth/sessions.js';
+import { authRoutes } from './routes/auth.js';
+import { loginAsRoutes } from './console/loginAs.js';
+import { consoleRoutes } from './console/routes.js';
+import { resetTotpRoutes } from './console/resetTotp.js';
+import { cardRoutes } from './routes/cards.js';
+import { companyRoutes } from './routes/company.js';
+import { inviteRoutes } from './routes/invites.js';
+
+export interface AppDeps {
+  pools: Pools;
+  clock: Clock;
+  mailer: Mailer;
+  config: Config;
+}
+
+/**
+ * Never `true`: only the configured hop count or proxy addresses may set req.ip from X-Forwarded-For.
+ * Fastify 5 ignores a bare number (fail closed), so a hop count becomes an explicit function that trusts
+ * the nearest `n` hops. Use a hop count only when the app is reachable solely through the proxy;
+ * a list of proxy addresses is safer.
+ */
+function trustProxyOption(tp: TrustProxy): false | string[] | ((addr: string, hop: number) => boolean) {
+  if (typeof tp === 'number') return (_addr, hop) => hop < tp;
+  return tp;
+}
+
+export function buildApp(deps: AppDeps): FastifyInstance {
+  assertMailerAllowed(deps.config, deps.mailer);
+  const app = Fastify({ trustProxy: trustProxyOption(deps.config.trustProxy) });
+  // One per-IP limiter for the unauthenticated auth endpoints (keys include the route).
+  const limiter = createIpLimiter(deps.clock, AUTH_RATE_LIMIT.max, AUTH_RATE_LIMIT.windowMs);
+  app.register(sessionPlugin, { db: deps.pools.control, clock: deps.clock });
+  app.register(authRoutes, {
+    db: deps.pools.control,
+    clock: deps.clock,
+    mailer: deps.mailer,
+    totpKey: deps.config.totpEncKey,
+    limiter,
+  });
+  app.register(inviteRoutes, { db: deps.pools.control, clock: deps.clock, config: deps.config, limiter });
+  app.register(companyRoutes, {
+    db: deps.pools.control,
+    clock: deps.clock,
+    mailer: deps.mailer,
+    config: deps.config,
+  });
+  app.register(cardRoutes, { data: deps.pools.data, control: deps.pools.control, clock: deps.clock });
+  app.register(consoleRoutes, {
+    db: deps.pools.consoleControl,
+    clock: deps.clock,
+    mailer: deps.mailer,
+    config: deps.config,
+  });
+  app.register(loginAsRoutes, { authDb: deps.pools.control, clock: deps.clock, config: deps.config });
+  app.register(resetTotpRoutes, {
+    consoleDb: deps.pools.consoleControl,
+    authDb: deps.pools.control,
+    clock: deps.clock,
+    config: deps.config,
+  });
+  return app;
+}

@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: vl_admin
+          POSTGRES_PASSWORD: vl_admin_dev
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U vl_admin"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      APP_ENV: test
+      PG_HOST: localhost
+      PG_PORT: '5432'
+      PG_ADMIN_USER: vl_admin
+      PG_ADMIN_PASSWORD: vl_admin_dev
+      CONTROL_DB: vl_control
+      DATA_DB: vl_data
+      APP_DATA_PASSWORD: app_data_dev
+      APP_CONTROL_PASSWORD: app_control_dev
+      CONSOLE_ROLE_PASSWORD: console_role_dev
+      TOTP_ENC_KEY: ZGV2LW9ubHktdG90cC1lbmMta2V5LTMyLWJ5dGVzISE=
+      SETTINGS_ENC_KEY: ZGV2LW9ubHktc2V0dGluZ3Mta2V5LTMyLWJ5dGVzISE=
+      TEST_PG_ADMIN_URL: postgres://vl_admin:vl_admin_dev@localhost:5432/postgres
+      APP_BASE_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npx vitest run

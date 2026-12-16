@@ -2,6 +2,49 @@
 
 A secure, multi-company web app that connects to each company's own business systems (for example HubSpot, Salesforce) and uses an AI agent to find bottlenecks, propose AI use cases per supply-chain stage, and work through roadmap cards with guided chat.
 
-Status: design stage. Nothing is built yet.
+Status: phase 0 (foundations: accounts, sign-in, companies, super admin console, isolation).
 
 - Design draft: [docs/design.md](docs/design.md)
+
+## Run locally
+
+1. Start Postgres 16 (`docker compose up -d`, or a local install with a superuser matching `PG_ADMIN_USER` / `PG_ADMIN_PASSWORD`).
+2. Copy `.env.example` to `.env` and adjust. The dev defaults work with the compose file. Tests read `TEST_PG_ADMIN_URL` and create throwaway databases.
+3. `npm ci`
+4. `npm test` (also `npm run typecheck`).
+
+## Production settings
+
+Set `APP_ENV` explicitly: `production` everywhere except local development (`dev`) and tests (`test`). The server and scripts refuse to start when it is unset or not one of `dev`, `test`, `production`. Outside `dev`/`test` the server refuses to start when any of `APP_DATA_PASSWORD`, `APP_CONTROL_PASSWORD`, `CONSOLE_ROLE_PASSWORD`, `TOTP_ENC_KEY` or `SETTINGS_ENC_KEY` is missing or still set to its development default, when `PG_ADMIN_PASSWORD` is the development default, or when mail is not configured. Mail goes through Amazon SES v2: set `SES_FROM` and `SES_REGION` (or `AWS_REGION`); AWS credentials come from the standard provider chain. The console mailer (prints codes and links to stdout) is refused outside `dev`/`test`.
+
+The server does not need `PG_ADMIN_PASSWORD`; only the migration and break-glass scripts do.
+
+`npm run migrate` creates missing database roles with the configured passwords. It never changes the password of a role that already exists unless `MIGRATE_SET_ROLE_PASSWORDS=1` is set (use that to rotate them).
+
+`TRUST_PROXY` controls whether the client IP (used for rate limits and login history) is taken from `X-Forwarded-For`. Unset means it is ignored. Prefer a comma-separated list of the proxy's IPs/CIDRs; a hop count (for example `1`) is accepted but should only be used when the app is reachable solely through the proxy. `true` is never accepted.
+
+## Lost authenticator (break-glass)
+
+- A company user: their company admin uses `POST /company/users/:id/reset-totp`; a super admin can also use `POST /console/users/:id/reset-totp` (needs the super admin's own authenticator code).
+- A super admin who has lost their authenticator, with no other super admin to reset it: on a machine with the admin database credentials (`PG_ADMIN_USER`, `PG_ADMIN_PASSWORD`, `PG_HOST`, `CONTROL_DB`, `APP_ENV` and the other production settings), run
+
+  ```
+  npx tsx scripts/reset-super-admin-totp.ts <super-admin-email>
+  ```
+
+  It clears that super admin's authenticator, ends their sessions and writes a `totp_reset` audit row (via `break_glass`). At their next sign-in they must set up a new authenticator before getting a session.
+
+Every reset clears the authenticator, its failure count and lock, ends the user's sessions and is audited. Enabling an authenticator from a signed-in session needs the code emailed by `/auth/totp/setup` as well as a code from the app, and is audited (`totp_enabled`).
+
+## Behaviour notes
+
+- "Log in as" replaces the super admin's session cookie in that browser. When finished acting for a company, sign out and sign in again as the super admin.
+- Rate limit: 20 requests per minute per IP on each unauthenticated auth route (`/auth/login`, `/auth/verify`, `/auth/totp/setup`, `/auth/totp/confirm`, `/auth/reset/start`, `/auth/reset/finish`, `/invites/accept`), counted separately per route.
+- Emailed codes are also capped per account and purpose (sign-in, password reset, authenticator setup): at most 10 codes sent and 20 wrong codes in any 24 hours. Reaching either pauses that flow for the account until the window passes; the user is emailed once and the responses stay the same as usual.
+- Mail is sent in the background; a failed send is logged (subject and error only) and does not fail the request.
+- Re-inviting a removed user to the same company is allowed; accepting reactivates the same account with the new password (authenticator cleared). An address belonging to another company, active or removed, gets the usual response and no invitation.
+- Suspending a company ends its sessions; unsuspending (`POST /console/companies/:id/unsuspend`) lets its users sign in again but does not revive old sessions.
+
+## CI
+
+`.github/workflows/ci.yml` runs type checking and the full test suite, including the cross-company isolation suite (`tests/isolation/`), against Postgres 16 on every push and pull request. To make a failing run block merges, the owner must enable branch protection on `main` in GitHub settings (Settings, Branches) and require the `CI / test` status check. That setting cannot be made from the repository.
