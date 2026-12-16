@@ -87,6 +87,12 @@ For HubSpot hosted MCP OAuth, configure `HUBSPOT_MCP_CLIENT_ID` and `HUBSPOT_MCP
 
 CRM REST connections can sample their supported objects. An approved MCP endpoint can provide typed samples by exposing `vertex_list_objects` and `vertex_read_records`, documented in the [design](docs/design.md#connection-data-dictionaries). A hosted provider that only exposes its tool catalog may produce a schema-only or tool-only draft. Review coverage before approving it. After review, the connection admin can ask a sample-analysis question from the same connection section. The approved dictionary and instructions guide what the MCP client reads. Draft generation and sample analysis use read tools exclusively.
 
+## Freight-forwarding sample company
+
+Run the database migrations and install Python with `openpyxl` in the environment used for the import. Run `npm run import-freight-reference -- "<reference folder>"` using the application's database and encryption settings. The importer creates **Freight Forwarding Sample** with industry **Supply chain** and sub-industry **Freight forwarding**, imports the roadmap cards, and stores the originals encrypted under that tenant. Repeating the same import leaves the existing board intact.
+
+Open any card in the sample tenant and select **Play & Chat**. Play builds a draft for the card editor and Chat keeps a shared history for that card. Both use the current card, related examples, and relevant reference guidance. The initial evidence reader computes timing metrics from the pricing workbook's opportunity list. Evidence shows the worksheet, field, calculation coverage, and dates. Downloads reproduce the selected evidence in Excel. Play and Chat require the Anthropic key configured in **Console → AI settings**. Live connector reads and cross-system analysis require the next increment.
+
 ## Keeping the server up
 
 On the server, in the app folder, run once: `bash scripts/install-server-care.sh main`. It deploys the branch now, makes systemd restart the app whenever it stops, installs auto-deploy (new commits on the checked-out branch every 2 minutes, with migrations, restart, health check and rollback) and a watchdog that restarts the app if it stops answering for a minute. `bash scripts/status.sh` shows the branch, deployed commit, service state and the last deploy and watchdog logs.

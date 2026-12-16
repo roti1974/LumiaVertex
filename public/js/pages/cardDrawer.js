@@ -1,6 +1,8 @@
 import { api } from '../api.js';
 import { el, field, formatDate, messageBox } from '../dom.js';
 import { PRIORITIES, STAGE_ORDER, STATUSES } from './cardMeta.js';
+import { cardResearch } from './cardResearch.js';
+import { skillDraftButton } from './skillDraft.js';
 
 export const CONFLICT_MESSAGE = 'Someone else changed this card. Reload to see their version.';
 
@@ -13,6 +15,7 @@ const TEXT_FIELDS = [
   ['impactInputs', 'Impact inputs'],
   ['impactResult', 'Impact result'],
   ['notes', 'Notes'],
+  ['investigationGuide', 'Card skill'],
 ];
 export const FORM_FIELDS = ['title', 'lane', 'stage', 'status', 'priority', ...TEXT_FIELDS.map(([k]) => k)];
 const FIELD_LABELS = Object.fromEntries([
@@ -41,7 +44,10 @@ export function cardForm(initial, { onSave, saveLabel = 'Save', extra = [] } = {
     status: select('status', STATUSES),
     priority: select('priority', PRIORITIES),
   };
-  for (const [k] of TEXT_FIELDS) inputs[k] = el('textarea', { name: k, maxlength: '10000', rows: k === 'what' ? '3' : '2' });
+  for (const [k] of TEXT_FIELDS) inputs[k] = el('textarea', {
+    name: k, maxlength: k === 'investigationGuide' ? '4000' : '10000', rows: k === 'what' ? '3' : '2',
+    ...(k === 'investigationGuide' ? { placeholder: 'What to investigate, how to measure it, and what evidence to ask for' } : {}),
+  });
 
   const setValues = (f) => {
     for (const k of FORM_FIELDS) inputs[k].value = f[k] ?? (k === 'status' ? 'idea' : k === 'priority' ? 'medium' : '');
@@ -116,7 +122,8 @@ export function openCardDrawer(card, { me, onChange } = {}) {
   const tabs = el('div', { class: 'tabs' });
   const detailsTab = el('button', { type: 'button', class: 'tab active', onclick: () => showDetails() }, 'Details');
   const historyTab = el('button', { type: 'button', class: 'tab', onclick: () => showHistory() }, 'History');
-  tabs.append(detailsTab, historyTab);
+  const researchTab = el('button', { type: 'button', class: 'tab', onclick: () => showResearch() }, 'Play & Chat');
+  tabs.append(detailsTab, historyTab, researchTab);
 
   const canDelete = me && me.role === 'company_admin';
   const del = canDelete
@@ -140,7 +147,7 @@ export function openCardDrawer(card, { me, onChange } = {}) {
     extra: [del].filter(Boolean),
     onSave: async (v, msg) => {
       const changed = {};
-      for (const k of Object.keys(v)) if (v[k] !== current[k]) changed[k] = v[k];
+      for (const k of Object.keys(v)) if (v[k] !== (current[k] ?? '')) changed[k] = v[k];
       if (!Object.keys(changed).length) return msg.show('No changes to save.', 'notice');
       try {
         const r = await api('PATCH', `/cards/${current.id}`, { version: current.version, ...changed });
@@ -170,21 +177,60 @@ export function openCardDrawer(card, { me, onChange } = {}) {
       }
     },
   });
+  form.inputs.investigationGuide.parentElement.after(skillDraftButton(
+    `/cards/${current.id}/research/skill-draft`, form.inputs.investigationGuide, form.msg,
+    (text) => ({ current: text, scope: 'card' }),
+  ));
 
+  function setTab(selected) {
+    for (const tab of [detailsTab, historyTab, researchTab]) tab.className = tab === selected ? 'tab active' : 'tab';
+  }
+  const research = cardResearch(current.id, {
+    visible: () => researchTab.classList.contains('active') && body.isConnected,
+    onReview(run, message) {
+      if (run.cardVersion !== current.version) {
+        message.show('The card changed after this draft started. Run Play again for the current version.');
+        return;
+      }
+      const lines = run.result.evidence.map((metric) =>
+        `${metric.label}: ${metric.value} ${metric.unit} (${metric.eligible} of ${metric.total} historical worksheet records)`);
+      const sources = run.result.evidence.map((metric) => `${metric.file} / ${metric.sheet} / ${metric.field}`);
+      const values = form.values();
+      const draft = { notes: run.result.text };
+      if (lines.length) {
+        draft.evidence = lines.join('\n');
+        draft.sourceProof = [...new Set(sources)].join('\n');
+      }
+      const preview = el('section', { class: 'card-form' },
+        el('h3', {}, 'Review draft changes'),
+        ...Object.entries(draft).map(([key, value]) => el('div', {},
+          el('strong', {}, FIELD_LABELS[key]), el('p', {}, `Current: ${values[key] || 'Empty'}`), el('p', {}, `Draft: ${value}`))),
+        el('button', { type: 'button', class: 'primary', onclick: () => {
+          form.setValues({ ...form.values(), ...draft });
+          showDetails();
+          form.msg.show('Draft loaded. Review or edit the fields, then save.', 'notice');
+        } }, 'Use draft in editor'),
+        el('button', { type: 'button', onclick: () => showResearch() }, 'Back'));
+      body.replaceChildren(preview);
+    },
+  });
+  function showResearch() {
+    setTab(researchTab);
+    body.replaceChildren(research.node);
+    void research.refresh();
+  }
   function showDetails() {
-    detailsTab.className = 'tab active';
-    historyTab.className = 'tab';
+    setTab(detailsTab);
     body.replaceChildren(form.node);
   }
   async function showHistory() {
-    detailsTab.className = 'tab';
-    historyTab.className = 'tab active';
+    setTab(historyTab);
     body.replaceChildren(el('p', { class: 'muted' }, 'Loading…'));
     try {
       const { events } = await api('GET', `/cards/${current.id}/history`);
-      body.replaceChildren(historyList(events));
+      if (historyTab.classList.contains('active')) body.replaceChildren(historyList(events));
     } catch {
-      body.replaceChildren(el('p', { class: 'message error' }, 'Could not load the history.'));
+      if (historyTab.classList.contains('active')) body.replaceChildren(el('p', { class: 'message error' }, 'Could not load the history.'));
     }
   }
 

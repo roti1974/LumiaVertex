@@ -13,12 +13,15 @@ import { dictionaryRoutes } from './console/dictionaries.js';
 import { testApiKeyRoutes, type KeyChecker } from './console/testApiKey.js';
 import { resetTotpRoutes } from './console/resetTotp.js';
 import { approvalRoutes } from './console/approvals.js';
+import { skillRoutes } from './console/skills.js';
 import { registerStatic } from './http/static.js';
 import { meRoutes } from './routes/me.js';
 import { cardRoutes } from './routes/cards.js';
 import { companyRoutes } from './routes/company.js';
 import { inviteRoutes } from './routes/invites.js';
 import { connectionRoutes } from './routes/connections.js';
+import { researchRoutes } from './routes/research.js';
+import type { runResearch } from './cards/research.js';
 import type { FetchLike } from './connectors/http.js';
 
 export interface AppDeps {
@@ -30,6 +33,7 @@ export interface AppDeps {
   keyChecker?: KeyChecker;
   /** Tests replace calls to HubSpot, Salesforce and operations servers. */
   fetch?: FetchLike;
+  researchRunner?: typeof runResearch;
 }
 
 /**
@@ -66,6 +70,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
   app.register(meRoutes, { control: deps.pools.control });
   app.register(cardRoutes, { data: deps.pools.data, control: deps.pools.control, clock: deps.clock });
+  app.register(researchRoutes, {
+    data: deps.pools.data, control: deps.pools.control, clock: deps.clock, config: deps.config, runner: deps.researchRunner,
+  });
   app.register(connectionRoutes, {
     data: deps.pools.data,
     control: deps.pools.control,
@@ -82,6 +89,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   app.register(defaultCardRoutes, { db: deps.pools.consoleControl, clock: deps.clock });
   app.register(dictionaryRoutes, { db: deps.pools.consoleControl, data: deps.pools.data, clock: deps.clock });
   app.register(approvalRoutes, { db: deps.pools.consoleControl, clock: deps.clock });
+  app.register(skillRoutes, {
+    db: deps.pools.consoleControl, control: deps.pools.control, clock: deps.clock, settingsKey: deps.config.settingsEncKey,
+  });
   // Separate from consoleRoutes on purpose: it decrypts the API key (server side only) to test it.
   app.register(testApiKeyRoutes, {
     control: deps.pools.control,

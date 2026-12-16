@@ -14,6 +14,7 @@ export const FIELD_COLUMNS = {
   impactInputs: 'impact_inputs',
   impactResult: 'impact_result',
   notes: 'notes',
+  investigationGuide: 'investigation_guide',
   status: 'status',
   priority: 'priority',
   lane: 'lane',
@@ -32,6 +33,7 @@ export const TEXT_FIELD_NAMES = [
   'impactInputs',
   'impactResult',
   'notes',
+  'investigationGuide',
 ] as const satisfies readonly FieldName[];
 
 const longText = z.string().max(10_000);
@@ -46,6 +48,7 @@ const fieldShape = {
   impactInputs: longText,
   impactResult: longText,
   notes: longText,
+  investigationGuide: z.string().max(4000),
   status: z.enum(CARD_STATUSES),
   priority: z.enum(CARD_PRIORITIES),
   lane: z.string().trim().min(1).max(80),
@@ -63,6 +66,7 @@ export type CardFields = {
   impactInputs: string;
   impactResult: string;
   notes: string;
+  investigationGuide: string;
   status: (typeof CARD_STATUSES)[number];
   priority: (typeof CARD_PRIORITIES)[number];
   lane: string;
@@ -83,6 +87,7 @@ export const cardInput = z
     impactInputs: fieldShape.impactInputs.default(''),
     impactResult: fieldShape.impactResult.default(''),
     notes: fieldShape.notes.default(''),
+    investigationGuide: fieldShape.investigationGuide.default(''),
     status: fieldShape.status.default('idea'),
     priority: fieldShape.priority.default('medium'),
     stage: fieldShape.stage.default(''),

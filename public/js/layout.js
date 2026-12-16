@@ -21,6 +21,7 @@ export function renderHeader(header, me, { onSignOut, current } = {}) {
       link('#/console/default-cards', 'Default cards'),
       link('#/console/limits', 'Default limits'),
       link('#/console/ai', 'AI settings'),
+      link('#/console/skills', 'Skills'),
       link('#/console/approvals', 'Approvals'),
       link('#/console/dictionary-templates', 'Data dictionaries'),
     );
