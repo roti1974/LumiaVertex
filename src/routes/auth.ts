@@ -1,3 +1,4 @@
+import QRCode from 'qrcode';
 import { createHash, randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -311,7 +312,10 @@ export async function authRoutes(
           'It is valid for 10 minutes. If you did not ask for this, contact your administrator.',
       });
     }
-    return { uri: totpUri(secret, u.email) };
+    const uri = totpUri(secret, u.email);
+    // Rendered on the server so the page needs no QR library; an SVG of rectangles only.
+    const qrSvg = await QRCode.toString(uri, { type: 'svg', margin: 1 });
+    return { uri, qrSvg };
   });
 
   app.post('/auth/totp/confirm', async (req, reply) => {
