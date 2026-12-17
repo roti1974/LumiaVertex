@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { Clock } from '../clock.js';
 import { loadDictionaryTemplates } from '../connections/dictionaryTemplates.js';
+import { loadIndustryCatalog } from '../connections/industryCatalog.js';
 import { KINDS, type ConnectionKind, type SystemProfile } from '../connectors/types.js';
 import type { Pool } from '../db/pools.js';
 import { withCompany } from '../db/withCompany.js';
@@ -14,24 +15,42 @@ const body = z.object({
   dictionary: text,
   instructions: text,
 }).strict();
-const templateBody = body.extend({ kind: z.enum(KINDS) });
+const templateBody = body.extend({ kind: z.enum(KINDS), name: z.string().trim().min(1).max(120).default('Default') });
 const companyParams = z.object({ id: z.string().uuid() });
 const connectionParams = companyParams.extend({ connectionId: z.string().uuid() });
 
 export async function dictionaryRoutes(app: FastifyInstance, { db, data, clock }: { db: Pool; data: Pool; clock: Clock }) {
   app.addHook('preHandler', realSuperAdminOnly);
 
-  app.get('/console/dictionary-templates', async () => ({ templates: await loadDictionaryTemplates(db) }));
+  app.get('/console/dictionary-templates', async () => ({
+    templates: await loadDictionaryTemplates(db), industries: await loadIndustryCatalog(db),
+  }));
+
+  app.get('/console/industries', async () => ({ industries: await loadIndustryCatalog(db) }));
+
+  app.post('/console/industries', async (req, reply) => {
+    const p = body.pick({ industry: true, subIndustry: true }).safeParse(req.body);
+    if (!p.success) return reply.code(400).send({ error: 'invalid_request' });
+    const { industry, subIndustry } = p.data;
+    const result = await db.query<{ industry: string; subIndustry: string }>(
+      `insert into industry_catalog (industry, sub_industry)
+       values (coalesce((select industry from industry_catalog where lower(industry) = lower($1) order by industry limit 1), $1), $2)
+       on conflict do nothing returning industry, sub_industry as "subIndustry"`,
+      [industry, subIndustry],
+    );
+    if (!result.rowCount) return reply.code(409).send({ error: 'industry_pair_exists' });
+    return reply.code(201).send(result.rows[0]);
+  });
 
   app.put('/console/dictionary-templates', async (req, reply) => {
     const parsed = templateBody.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_request' });
-    const { industry, subIndustry, kind, dictionary, instructions } = parsed.data;
+    const { industry, subIndustry, kind, name, dictionary, instructions } = parsed.data;
     await db.query(
-      `insert into dictionary_templates (industry, sub_industry, kind, dictionary, instructions)
-       values ($1, $2, $3, $4, $5) on conflict (industry, sub_industry, kind)
+      `insert into dictionary_templates (industry, sub_industry, kind, name, dictionary, instructions)
+       values ($1, $2, $3, $4, $5, $6) on conflict (industry, sub_industry, kind, name)
        do update set dictionary = excluded.dictionary, instructions = excluded.instructions`,
-      [industry, subIndustry, kind, dictionary, instructions],
+      [industry, subIndustry, kind, name, dictionary, instructions],
     );
     return { ok: true };
   });

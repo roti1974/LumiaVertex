@@ -77,6 +77,8 @@ describe('access', () => {
       ['GET', `/console/companies/${A.companyId}/model`],
       ['GET', '/console/dictionary-templates'],
       ['PUT', '/console/dictionary-templates'],
+      ['GET', '/console/industries'],
+      ['POST', '/console/industries'],
       ['GET', `/console/companies/${A.companyId}/connection-dictionaries`],
       ['PUT', `/console/companies/${A.companyId}/connection-dictionaries/${randomUUID()}`],
     ];
@@ -99,6 +101,24 @@ describe('access', () => {
 });
 
 describe('connection dictionaries', () => {
+  it('lists admin-defined industry pairs and keeps named templates separate', async () => {
+    const category = { industry: 'Manufacturing', subIndustry: 'Electronics' };
+    expect((await call('POST', '/console/industries', category)).statusCode).toBe(201);
+    expect((await call('POST', '/console/industries', { ...category, industry: 'manufacturing' })).statusCode).toBe(409);
+    expect((await call('GET', '/console/industries')).json().industries).toContainEqual({
+      industry: category.industry, subIndustries: [category.subIndustry],
+    });
+    const draft = { ...category, kind: 'hubspot', dictionary: 'Lead data', instructions: 'Use lead dates' };
+    expect((await call('PUT', '/console/dictionary-templates', draft)).statusCode).toBe(200);
+    expect((await call('PUT', '/console/dictionary-templates', { ...draft, name: 'Warranty', dictionary: 'Warranty data' })).statusCode).toBe(200);
+    const variants = (await call('GET', '/console/dictionary-templates')).json().templates.filter(
+      (row: { industry: string }) => row.industry === category.industry,
+    );
+    expect(variants).toMatchObject([
+      { name: 'Default', dictionary: 'Lead data' }, { name: 'Warranty', dictionary: 'Warranty data' },
+    ]);
+  });
+
   it('saves a reviewed company copy without exposing it across companies or changing the base', async () => {
     const baseResponse = await call('GET', '/console/dictionary-templates');
     expect(baseResponse.statusCode).toBe(200);

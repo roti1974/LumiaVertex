@@ -4,10 +4,18 @@ import { el, field, formatDate, messageBox } from '../../dom.js';
 export async function render(root, ctx) {
   const msg = messageBox();
   const list = el('div', {});
+  const defaultSet = el('select', { name: 'defaultCardSetId' });
+  const defaultSetField = field('Default card set', defaultSet);
+  defaultSetField.hidden = true;
   root.append(el('h1', {}, 'Companies'), msg.node, newCompanyForm(), list);
 
   async function load() {
-    const [{ companies }, total] = await Promise.all([api('GET', '/console/companies'), api('GET', '/console/usage/total')]);
+    const [{ companies, defaultCardSets = [] }, total] = await Promise.all([api('GET', '/console/companies'), api('GET', '/console/usage/total')]);
+    const chosen = defaultSet.value;
+    defaultSet.replaceChildren(...defaultCardSets.map((set) => el('option', { value: set.industry ? set.id : '' },
+      set.industry ? `${set.industry} · ${set.subIndustry}` : 'General')));
+    if (defaultCardSets.some((set) => set.id === chosen)) defaultSet.value = chosen;
+    defaultSetField.hidden = defaultCardSets.length <= 1;
     list.replaceChildren(
       el('table', { class: 'data-table' },
         el('thead', {}, el('tr', {}, ['Company', 'Status', 'Users', 'Last sign-in', 'Tokens today', 'This week', 'This month'].map((h) => el('th', { scope: 'col' }, h)))),
@@ -37,7 +45,11 @@ export async function render(root, ctx) {
         ev.preventDefault();
         msg.hide();
         try {
-          const r = await api('POST', '/console/companies', { name: name.value.trim(), adminEmail: adminEmail.value.trim() });
+          const r = await api('POST', '/console/companies', {
+            name: name.value.trim(),
+            adminEmail: adminEmail.value.trim(),
+            ...(defaultSet.value ? { defaultCardSetId: defaultSet.value } : {}),
+          });
           msg.show(`Company created. An invitation was sent to ${adminEmail.value.trim()}.`, 'notice');
           name.value = '';
           adminEmail.value = '';
@@ -48,7 +60,8 @@ export async function render(root, ctx) {
           else msg.show(e.status === 409 ? 'That email already has an account.' : 'Could not create the company.');
         }
       },
-    }, el('h2', {}, 'New company'), field('Company name', name), field('First admin email', adminEmail), el('button', { type: 'submit', class: 'primary' }, 'Create company'));
+    }, el('h2', {}, 'New company'), field('Company name', name), field('First admin email', adminEmail), defaultSetField,
+    el('button', { type: 'submit', class: 'primary' }, 'Create company'));
   }
 
   await load();

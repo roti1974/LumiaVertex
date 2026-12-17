@@ -6,6 +6,7 @@ import * as loginHistory from '../../public/js/pages/loginHistory.js';
 import * as aiSettings from '../../public/js/pages/console/aiSettings.js';
 import * as companyDetail from '../../public/js/pages/console/companyDetail.js';
 import * as defaultCards from '../../public/js/pages/console/defaultCards.js';
+import * as dictionaries from '../../public/js/pages/console/dictionaries.js';
 import * as defaultLimits from '../../public/js/pages/console/defaultLimits.js';
 import { card, ctx, flush, mockFetch, setValue, submit } from './helpers.js';
 
@@ -163,6 +164,37 @@ describe('console', () => {
 describe('default cards editor', () => {
   const set = [card({ id: 'd1', title: 'One', position: 1 }), card({ id: 'd2', title: 'Two', position: 2 })];
 
+  it('filters by industry, sub-industry and domain, then opens the selected base skill', async () => {
+    const sets = [
+      { id: 'general', industry: '', subIndustry: '' },
+      { id: 'freight', industry: 'Supply chain', subIndustry: 'Freight forwarding' },
+      { id: 'warehouse', industry: 'Supply chain', subIndustry: 'Warehousing' },
+    ];
+    mockFetch({
+      'GET /console/default-cards': { body: { cards: set, sets } },
+      'GET /console/default-cards?setId=freight': { body: { cards: [], sets } },
+      'GET /console/default-cards?setId=warehouse': { body: { cards: [
+        card({ id: 'sales', title: 'Contact leads', domain: 'Sales', investigationGuide: 'Start with open leads.' }),
+        card({ id: 'marketing', title: 'Campaign results', domain: 'Marketing' }),
+      ], sets } },
+    });
+    await defaultCards.render(root);
+    const [industry, subIndustry, domain] = root.querySelectorAll('select');
+    industry!.value = 'Supply chain';
+    industry!.dispatchEvent(new Event('change'));
+    await flush();
+    subIndustry!.value = 'warehouse';
+    subIndustry!.dispatchEvent(new Event('change'));
+    await flush();
+    domain!.value = 'Sales';
+    domain!.dispatchEvent(new Event('change'));
+    expect(root.textContent).toContain('Contact leads');
+    expect(root.textContent).not.toContain('Campaign results');
+    buttons(root, 'Edit base skill')[0]!.click();
+    expect(root.querySelector('textarea[name=investigationGuide]')).toBe(document.activeElement);
+    expect((document.activeElement as HTMLTextAreaElement).value).toBe('Start with open leads.');
+  });
+
   it('shows the warning', async () => {
     mockFetch({ 'GET /console/default-cards': { body: { cards: set } } });
     await defaultCards.render(root);
@@ -211,4 +243,25 @@ describe('default cards editor', () => {
     expect([...preview.querySelectorAll('.card-title')].map((n) => n.textContent)).toEqual(['One', 'Two']);
     expect(preview.querySelector('form')).toBeNull();
   });
+});
+
+it('narrows base dictionaries by industry, sub-industry, system and template name', async () => {
+  const template = { industry: 'Supply chain', subIndustry: 'Freight forwarding', kind: 'hubspot', name: 'Default',
+    dictionary: 'Base freight dictionary', instructions: 'Read freight dates.' };
+  mockFetch({ 'GET /console/dictionary-templates': { body: { templates: [
+    template,
+    { ...template, name: 'Quotes', dictionary: 'Quote-specific dictionary' },
+    { ...template, kind: 'salesforce', name: 'Salesforce-specific' },
+    { ...template, subIndustry: 'Warehousing', name: 'Warehouse-specific' },
+    { ...template, industry: 'Manufacturing', name: 'Manufacturing-specific' },
+  ] } } });
+  await dictionaries.render(root, ctx());
+  const [industry, subIndustry, system, name] = root.querySelectorAll('select');
+  expect([...industry!.options].map((option) => option.value)).toEqual(['Supply chain', 'Manufacturing']);
+  expect([...subIndustry!.options].map((option) => option.value)).toEqual(['Freight forwarding', 'Warehousing']);
+  expect([...system!.options].map((option) => option.value)).toEqual(['hubspot', 'salesforce']);
+  expect([...name!.options].map((option) => option.value)).toEqual(['Default', 'Quotes']);
+  name!.value = 'Quotes';
+  name!.dispatchEvent(new Event('change'));
+  expect(root.querySelector('textarea')!.value).toBe('Quote-specific dictionary');
 });

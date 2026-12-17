@@ -6,7 +6,7 @@ const names = { salesforce: 'Salesforce', hubspot: 'HubSpot', operations: 'Opera
 export async function render(root, ctx) {
   const companyId = ctx.params.id;
   const companyPath = companyId && `/console/companies/${companyId}/connection-dictionaries`;
-  const [{ templates }, list] = await Promise.all([
+  const [{ templates, industries = [] }, list] = await Promise.all([
     api('GET', '/console/dictionary-templates'),
     companyPath ? api('GET', companyPath) : null,
   ]);
@@ -28,23 +28,52 @@ export async function render(root, ctx) {
 
   const listNode = el('div');
   const libraryMessage = messageBox();
+  const industry = el('select', {});
+  const subIndustry = el('select', {});
+  const system = el('select', {});
+  const name = el('select', {});
   const add = el('button', { type: 'button', onclick: () => draw(null) }, 'New base template');
-  root.append(el('h1', {}, 'Base data dictionaries'), add, libraryMessage.node, listNode);
-  draw(templates[0]);
+  root.append(el('h1', {}, 'Base data dictionaries'),
+    el('div', { class: 'panel row' }, field('Industry', industry), field('Sub-industry', subIndustry),
+      field('System', system), field('Template name', name)),
+    el('div', { class: 'actions' }, add, el('a', { href: '#/console/industries' }, 'Manage industries')),
+    libraryMessage.node, listNode);
+
+  function options(select, values, selected, label = (value) => value) {
+    const unique = [...new Set(values)];
+    select.replaceChildren(...unique.map((value) => el('option', { value }, label(value))));
+    select.value = unique.includes(selected) ? selected : unique[0] ?? '';
+    select.disabled = !unique.length;
+  }
+  function refresh(selection = {}) {
+    options(industry, templates.map((t) => t.industry), selection.industry);
+    const inIndustry = templates.filter((t) => t.industry === industry.value);
+    options(subIndustry, inIndustry.map((t) => t.subIndustry), selection.subIndustry);
+    const inSubIndustry = inIndustry.filter((t) => t.subIndustry === subIndustry.value);
+    options(system, inSubIndustry.map((t) => t.kind), selection.kind, (kind) => names[kind]);
+    const inSystem = inSubIndustry.filter((t) => t.kind === system.value);
+    options(name, inSystem.map((t) => t.name), selection.name);
+    draw(inSystem.find((t) => t.name === name.value));
+  }
+  industry.addEventListener('change', () => refresh({ industry: industry.value }));
+  subIndustry.addEventListener('change', () => refresh({ industry: industry.value, subIndustry: subIndustry.value }));
+  system.addEventListener('change', () => refresh({ industry: industry.value, subIndustry: subIndustry.value, kind: system.value }));
+  name.addEventListener('change', () => refresh({ industry: industry.value, subIndustry: subIndustry.value, kind: system.value, name: name.value }));
+  refresh(templates[0]);
 
   function draw(selected) {
-    const select = el('select', {}, el('option', { value: '' }, 'New template'),
-      ...templates.map((t, i) => el('option', { value: String(i) }, `${t.industry} / ${t.subIndustry} / ${names[t.kind]}`)));
-    select.value = selected ? String(templates.indexOf(selected)) : '';
-    select.addEventListener('change', () => draw(select.value === '' ? null : templates[Number(select.value)]));
-    listNode.replaceChildren(el('section', { class: 'panel' }, field('Base template', select),
+    if (selected === undefined) {
+      listNode.replaceChildren(el('p', {}, 'Select a template or create a new one.'));
+      return;
+    }
+    listNode.replaceChildren(el('section', { class: 'panel' }, el('h2', {}, selected?.name ?? 'New base template'),
       editor(selected, [], '/console/dictionary-templates', (saved) => {
-        const index = templates.findIndex((t) => t.industry === saved.industry && t.subIndustry === saved.subIndustry && t.kind === saved.kind);
+        const index = templates.findIndex((t) => t.industry === saved.industry && t.subIndustry === saved.subIndustry && t.kind === saved.kind && t.name === saved.name);
         if (index < 0) templates.push(saved);
         else templates[index] = saved;
-        draw(saved);
+        refresh(saved);
         libraryMessage.show('Base template saved.', 'notice');
-      })));
+      }, { industries, industry: industry.value, subIndustry: subIndustry.value, kind: system.value })));
   }
 }
 
@@ -96,18 +125,33 @@ function profileView(connection) {
   return details;
 }
 
-function editor(current, templates, path, onTemplateSaved) {
+function editor(current, templates, path, onTemplateSaved, defaults = {}) {
   const msg = messageBox();
   const editingBase = Boolean(onTemplateSaved && current);
-  const industry = el('input', { required: true, readonly: editingBase, maxlength: 100, value: current?.industry ?? '' });
-  const subIndustry = el('input', { required: true, readonly: editingBase, maxlength: 100, value: current?.subIndustry ?? '' });
+  const creatingBase = Boolean(onTemplateSaved && !current);
+  const industry = creatingBase ? el('select', { required: true },
+    defaults.industries.map((entry) => el('option', { value: entry.industry }, entry.industry)))
+    : el('input', { required: true, maxlength: 100, value: current?.industry ?? '' });
+  const subIndustry = creatingBase ? el('select', { required: true })
+    : el('input', { required: true, maxlength: 100, value: current?.subIndustry ?? '' });
+  if (creatingBase) {
+    if (defaults.industries.some((entry) => entry.industry === defaults.industry)) industry.value = defaults.industry;
+    const fill = (selected) => {
+      const options = defaults.industries.find((entry) => entry.industry === industry.value)?.subIndustries ?? [];
+      subIndustry.replaceChildren(...options.map((label) => el('option', { value: label }, label)));
+      if (options.includes(selected)) subIndustry.value = selected;
+    };
+    fill(defaults.subIndustry);
+    industry.addEventListener('change', () => fill(''));
+  }
+  const name = el('input', { required: true, maxlength: 120, value: current?.name ?? 'Default' });
   const dictionary = el('textarea', { required: true, rows: 12, maxlength: 40000 }, current?.dictionary ?? '');
   const instructions = el('textarea', { required: true, rows: 12, maxlength: 40000 }, current?.instructions ?? '');
   const kind = el('select', { disabled: editingBase }, Object.entries(names).map(([key, label]) => el('option', { value: key }, label)));
-  kind.value = current?.kind ?? 'salesforce';
+  kind.value = current?.kind || defaults.kind || 'salesforce';
   const reviewed = el('p', { class: 'hint' }, current?.reviewedAt ? `Last reviewed ${formatDate(current.reviewedAt)}` : 'Review needed');
   const base = el('select', {}, el('option', { value: '' }, 'Select a base template'), ...templates.map((t, i) =>
-    el('option', { value: String(i) }, `${t.industry} / ${t.subIndustry}`)));
+    el('option', { value: String(i) }, `${t.industry} / ${t.subIndustry} / ${t.name}`)));
   const load = el('button', { type: 'button', disabled: true, onclick: () => {
     if ((dictionary.value || instructions.value) && !window.confirm('Replace the text in this editor with the base template?')) return;
     const template = templates[Number(base.value)];
@@ -130,7 +174,10 @@ function editor(current, templates, path, onTemplateSaved) {
     event.preventDefault();
     save.disabled = true;
     const body = { industry: industry.value.trim(), subIndustry: subIndustry.value.trim(), dictionary: dictionary.value.trim(), instructions: instructions.value.trim() };
-    if (onTemplateSaved) body.kind = kind.value;
+    if (onTemplateSaved) {
+      body.kind = kind.value;
+      body.name = name.value.trim();
+    }
     try {
       const result = await api('PUT', path, body);
       if (onTemplateSaved) onTemplateSaved(body);
@@ -141,9 +188,11 @@ function editor(current, templates, path, onTemplateSaved) {
     } finally {
       save.disabled = false;
     }
-  } }, onTemplateSaved ? field('Connection type', kind) : reviewed,
+  } }, onTemplateSaved ? null : reviewed,
   useDraft,
   templates.length ? el('div', { class: 'actions' }, field('Base template', base), load) : null,
-  field('Industry', industry), field('Sub-industry', subIndustry), field('Data dictionary', dictionary),
+  editingBase ? null : field('Industry', industry), editingBase ? null : field('Sub-industry', subIndustry),
+  creatingBase ? [field('System', kind), field('Template name', name)] : null,
+  field('Data dictionary', dictionary),
   field('Instructions', instructions), save, msg.node);
 }

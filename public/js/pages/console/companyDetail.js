@@ -7,7 +7,7 @@ const ROLE_LABEL = { company_admin: 'Admin', member: 'Member', support: 'Platfor
 export async function render(root, ctx) {
   const id = ctx.params.id;
   const msg = messageBox();
-  const [{ companies }, { users }, limits, { model }] = await Promise.all([
+  const [{ companies, defaultCardSets = [] }, { users }, limits, { model }] = await Promise.all([
     api('GET', '/console/companies'),
     api('GET', `/console/companies/${id}/users`),
     api('GET', `/console/companies/${id}/limits`),
@@ -19,10 +19,13 @@ export async function render(root, ctx) {
     return;
   }
   const suspended = company.status === 'suspended';
+  const startingSet = defaultCardSets.find((set) => set.id === company.defaultCardSetId);
 
   root.append(
     el('p', {}, el('a', { href: '#/console/companies' }, '← All companies')),
     el('h1', {}, company.name, ' ', el('span', { class: `chip company-${company.status}` }, suspended ? 'Suspended' : 'Active')),
+    startingSet ? el('p', { class: 'muted' }, 'Starting card set · ',
+      startingSet.industry ? `${startingSet.industry} / ${startingSet.subIndustry}` : 'General') : null,
     msg.node,
     el('section', { class: 'panel' },
       el('h2', {}, 'Usage'),
