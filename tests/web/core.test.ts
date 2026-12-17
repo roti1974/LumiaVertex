@@ -112,9 +112,9 @@ describe('header', () => {
     expect(texts(h)).toContain('Board');
     expect(texts(h)).not.toContain('Users');
     expect(texts(h)).not.toContain('Companies');
-    const play = [...h.querySelectorAll('.nav-link.disabled')].find((n) => n.textContent === 'Play')!;
-    expect(play.getAttribute('title')).toBe('Coming next · Powered by Claude');
-    expect(h.textContent).not.toContain('Claude Code');
+    const playChat = [...h.querySelectorAll('.nav-link')].find((n) => n.textContent === 'Play & Chat')!;
+    expect(playChat.getAttribute('href')).toBe('#/board');
+    expect(h.querySelector('.nav-link.disabled')!.textContent).toBe('Auto-discovery');
   });
 
   it('a company admin sees Users and Login history', () => {
