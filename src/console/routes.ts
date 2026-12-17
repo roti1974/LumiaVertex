@@ -3,7 +3,8 @@ import { z } from 'zod';
 import type { Clock } from '../clock.js';
 import type { Config } from '../config.js';
 import { createCompany } from '../companies.js';
-import { BASE_NAME } from '../cards/baseCompany.js';
+import { BASE_NAME } from '../cards/constants.js';
+import { listDefaultSets } from '../cards/defaultSets.js';
 import { encryptSecret } from '../crypto/gcm.js';
 import type { Pool } from '../db/pools.js';
 import { sendInBackground, type Mailer } from '../mail/mailer.js';
@@ -26,6 +27,7 @@ const model = z.string().min(1).max(100).regex(/^[a-z0-9.-]+$/);
 const createBody = z.object({
   name: z.string().trim().min(1).max(200),
   adminEmail: z.string().trim().toLowerCase().email().max(320),
+  defaultCardSetId: uuid.optional(),
 });
 
 type LimitRow = {
@@ -86,7 +88,7 @@ export async function consoleRoutes(app: FastifyInstance, opts: ConsoleDeps): Pr
 
   app.get('/console/companies', async () => {
     const r = await db.query(
-      `select c.id, c.name, c.status, c.created_at,
+      `select c.id, c.name, c.status, c.created_at, c.default_card_set_id,
          (select count(*) from users x where x.company_id = c.id and x.status = 'active' and x.role <> 'support') as user_count,
          (select max(x.last_login_at) from users x where x.company_id = c.id and x.role <> 'support') as last_login_at,
          ${USAGE_SUM}
@@ -97,11 +99,13 @@ export async function consoleRoutes(app: FastifyInstance, opts: ConsoleDeps): Pr
       [clock.now()],
     );
     return {
+      defaultCardSets: await listDefaultSets(db),
       companies: r.rows.map((c) => ({
         id: c.id,
         name: c.name,
         status: c.status,
         createdAt: c.created_at,
+        defaultCardSetId: c.default_card_set_id,
         userCount: Number(c.user_count),
         lastLoginAt: c.last_login_at,
         ...usageRow(c),
@@ -142,13 +146,16 @@ export async function consoleRoutes(app: FastifyInstance, opts: ConsoleDeps): Pr
   app.post('/console/companies', async (req, reply) => {
     const parsed = createBody.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_request' });
-    const { name, adminEmail } = parsed.data;
+    const { name, adminEmail, defaultCardSetId } = parsed.data;
     if (name.toLowerCase() === BASE_NAME.toLowerCase()) return reply.code(400).send({ error: 'base_company_reserved' });
+    if (defaultCardSetId && !(await db.query('select 1 from default_card_sets where id = $1', [defaultCardSetId])).rowCount) {
+      return reply.code(400).send({ error: 'unknown_default_card_set' });
+    }
     const exists = await db.query<{ status: string }>('select status from users where lower(email) = $1', [adminEmail]);
     const found = exists.rows[0];
     // Only an active account produces 409; a removed account elsewhere takes the silent path below.
     if (found?.status === 'active') return reply.code(409).send({ error: 'email_exists' });
-    const { companyId } = await createCompany(db, clock, { name });
+    const { companyId } = await createCompany(db, clock, { name, defaultCardSetId });
     const invite = {
       companyId,
       email: adminEmail,

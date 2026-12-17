@@ -5,9 +5,10 @@ import { createCompany } from '../companies.js';
 import { encryptForCompany } from '../crypto/companyKey.js';
 import type { Pools } from '../db/pools.js';
 import { withCompany } from '../db/withCompany.js';
+import { BASE_NAME } from './constants.js';
 import { ImportError, insertImportedCards, mapExportCard } from './importBoard.js';
 
-export const BASE_NAME = 'Base Company';
+export { BASE_NAME } from './constants.js';
 export const FREIGHT_INDUSTRY = 'Supply chain';
 export const FREIGHT_SUB_INDUSTRY = 'Freight forwarding';
 export const REFERENCE_BODY_LIMIT = 12 * 1024 * 1024;

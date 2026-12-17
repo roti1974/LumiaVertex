@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { hashPassword } from '../../src/auth/password.js';
 import { CSRF_HEADER, SESSION_COOKIE, createSession } from '../../src/auth/sessions.js';
 import { createCompany } from '../../src/companies.js';
+import { GENERAL_DEFAULT_SET } from '../../src/cards/defaultSets.js';
 import { makeTestEnv, type TestEnv } from '../helpers/testApp.js';
 
 // Default card set (console) and the first-load copy into a new company's board.
@@ -39,6 +40,34 @@ afterAll(async () => {
 });
 
 describe('default cards (console)', () => {
+  it('copies only the assigned industry set and its skills at company creation', async () => {
+    const industry = { industry: 'Supply chain', subIndustry: 'Freight forwarding' };
+    const p = await call(sa, 'POST', '/console/default-card-sets', industry);
+    expect(p.statusCode).toBe(201);
+    const { id: setId } = p.json().set;
+    expect((await call(sa, 'POST', '/console/default-card-sets', { ...industry, industry: 'supply chain' })).statusCode).toBe(409);
+    const scope = `?setId=${setId}`;
+    const fields = { title: 'Freight booking', lane: 'Operations', investigationGuide: 'Compare booked and shipped volumes.' };
+    const added = await call(sa, 'POST', `/console/default-cards${scope}`, fields);
+    expect(added.statusCode).toBe(201);
+    const { card } = added.json();
+    expect((await call(sa, 'GET', `/console/default-cards${scope}`)).json().cards).toEqual([card]);
+    expect((await call(sa, 'GET', '/console/default-cards')).json().cards.some((item: { id: string }) => item.id === card.id)).toBe(false);
+    expect((await call(sa, 'PUT', `/console/default-cards/${card.id}`, fields)).statusCode).toBe(404);
+
+    const company = await call(sa, 'POST', '/console/companies', {
+      name: 'Freight company', adminEmail: 'freight-test@example.test', defaultCardSetId: setId,
+    });
+    expect(company.statusCode).toBe(201);
+    await call(sa, 'PUT', `/console/default-cards/${card.id}${scope}`, {
+      ...fields, investigationGuide: 'Use the updated template.',
+    });
+    const admin = await as(await mkUser(company.json().companyId, 'company_admin'));
+    const board = (await call(admin, 'GET', '/cards')).json().cards;
+    expect(board).toHaveLength(1);
+    expect(board[0]).toMatchObject(fields);
+  });
+
   it('starts with the generic sample set', async () => {
     const r = await call(sa, 'GET', '/console/default-cards');
     expect(r.statusCode).toBe(200);
@@ -68,8 +97,8 @@ describe('default cards (console)', () => {
     expect((await call(sa, 'DELETE', `/console/default-cards/${card.id}`)).statusCode).toBe(404);
 
     const au = await db().query(
-      "select action from audit_events where action like 'default_card%' and actor_user_id = $1 order by created_at",
-      [saId],
+      "select action from audit_events where action like 'default_card%' and actor_user_id = $1 and detail->>'setId' = $2 order by created_at",
+      [saId, GENERAL_DEFAULT_SET],
     );
     expect(new Set(au.rows.map((r) => r.action))).toEqual(
       new Set(['default_card_created', 'default_card_updated', 'default_cards_reordered', 'default_card_deleted']),

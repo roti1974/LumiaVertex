@@ -24,6 +24,7 @@ export const ROUTES = [
   { path: '/console/skills', module: './pages/console/skills.js', access: 'console' },
   { path: '/console/limits', module: './pages/console/defaultLimits.js', access: 'console' },
   { path: '/console/default-cards', module: './pages/console/defaultCards.js', access: 'console' },
+  { path: '/console/industries', module: './pages/console/industries.js', access: 'console' },
   { path: '/console/approvals', module: './pages/console/approvals.js', access: 'console' },
   { path: '/console/dictionary-templates', module: './pages/console/dictionaries.js', access: 'console' },
   { path: '/console/companies/:id/connection-dictionaries', module: './pages/console/dictionaries.js', access: 'console' },

@@ -27,7 +27,8 @@ import { KINDS, type ConnectionKind, type ProfileSample, type SystemProfile, typ
 import { defaultMode, MASK_MODES, type MaskMode } from '../connections/masking.js';
 import { getAiSettingsForCompany } from '../aiSettings.js';
 import { draftCrossSystemMapping, draftDictionary, planDictionaryRead, suggestIndustry, summarizeDictionarySample, type SystemMappingEvidence } from '../connections/dictionaryAi.js';
-import { industryOptions, loadDictionaryTemplates } from '../connections/dictionaryTemplates.js';
+import { loadDictionaryTemplates } from '../connections/dictionaryTemplates.js';
+import { loadIndustryCatalog } from '../connections/industryCatalog.js';
 
 type CompanySession = Session & { companyId: string };
 
@@ -325,15 +326,7 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
     await client.query('delete from cross_system_mappings');
   }
 
-  async function dictionaryOptions() {
-    const options = new Map(industryOptions.map((entry) => [entry.industry, new Set(entry.subIndustries)]));
-    for (const template of await loadDictionaryTemplates(control)) {
-      const subIndustries = options.get(template.industry) ?? new Set<string>();
-      subIndustries.add(template.subIndustry);
-      options.set(template.industry, subIndustries);
-    }
-    return [...options].map(([industry, subIndustries]) => ({ industry, subIndustries: [...subIndustries] }));
-  }
+  const dictionaryOptions = () => loadIndustryCatalog(control);
 
   const loadDictionarySettings = async (client: PoolClient, connectionId: string) => (
     await client.query<DictionarySettings>(

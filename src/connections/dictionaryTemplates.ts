@@ -1,15 +1,11 @@
 import type { ConnectionKind } from '../connectors/types.js';
 import type { Pool } from '../db/pools.js';
 
-export const industryOptions = [
-  { industry: 'Supply chain and logistics', subIndustries: ['Freight forwarding', 'Customs brokerage', 'Third-party logistics', 'Warehousing and fulfilment', 'Supply chain management'] },
-  { industry: 'Transport and distribution', subIndustries: ['Road freight', 'Ocean freight', 'Air cargo', 'Rail and intermodal', 'Last-mile delivery'] },
-];
-
 export interface DictionaryTemplate {
   industry: string;
   subIndustry: string;
   kind: ConnectionKind;
+  name: string;
   dictionary: string;
   instructions: string;
 }
@@ -60,6 +56,7 @@ export const builtInDictionaryTemplates: DictionaryTemplate[] = Object.entries(f
     industry: 'Supply chain and logistics',
     subIndustry: 'Freight forwarding',
     kind: kind as ConnectionKind,
+    name: 'Default',
     dictionary: content.dictionary,
     instructions: `${commonInstructions}\n\n${content.instructions}`,
   }),
@@ -67,11 +64,12 @@ export const builtInDictionaryTemplates: DictionaryTemplate[] = Object.entries(f
 
 export async function loadDictionaryTemplates(db: Pick<Pool, 'query'>): Promise<DictionaryTemplate[]> {
   const { rows } = await db.query<DictionaryTemplate>(
-    'select industry, sub_industry as "subIndustry", kind, dictionary, instructions from dictionary_templates order by industry, sub_industry, kind',
+    `select industry, sub_industry as "subIndustry", kind, name, dictionary, instructions
+     from dictionary_templates order by industry, sub_industry, kind, (name = 'Default') desc, name`,
   );
   const templates = new Map<string, DictionaryTemplate>();
   for (const template of [...builtInDictionaryTemplates, ...rows]) {
-    templates.set(JSON.stringify([template.industry, template.subIndustry, template.kind]), template);
+    templates.set(JSON.stringify([template.industry, template.subIndustry, template.kind, template.name]), template);
   }
   return [...templates.values()];
 }

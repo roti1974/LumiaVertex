@@ -20,6 +20,7 @@ export function renderHeader(header, me, { onSignOut, current } = {}) {
       link('#/console/companies', 'Companies'),
       link('#/console/base-company', 'Base Company'),
       link('#/console/default-cards', 'Default cards'),
+      link('#/console/industries', 'Industries'),
       link('#/console/limits', 'Default limits'),
       link('#/console/ai', 'AI settings'),
       link('#/console/skills', 'Skills'),
