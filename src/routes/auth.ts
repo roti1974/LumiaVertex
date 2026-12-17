@@ -256,7 +256,9 @@ export async function authRoutes(
     );
     if (!claimed.rowCount) return fail();
 
-    const { token, session } = await createSession(db, clock, { userId: u.id });
+    const { token, session } = await createSession(db, clock, {
+      userId: u.id, ...(pending.step === 'totp' ? { totpVerifiedAt: now } : {}),
+    });
     await db.query('update users set last_login_at = $2 where id = $1', [u.id, now]);
     await event(req, 'code_ok', u, u.email);
     setSessionCookie(reply, token);
@@ -378,7 +380,7 @@ export async function authRoutes(
     }
     if (!pendingRowId) return { ok: true };
 
-    const { token, session } = await createSession(db, clock, { userId: u.id });
+    const { token, session } = await createSession(db, clock, { userId: u.id, totpVerifiedAt: now });
     await db.query('update users set last_login_at = $2 where id = $1', [u.id, now]);
     await event(req, 'code_ok', u, u.email);
     setSessionCookie(reply, token);
@@ -487,3 +489,4 @@ export async function authRoutes(
     return { ok: true, returnedToSuperAdmin: false };
   });
 }
+

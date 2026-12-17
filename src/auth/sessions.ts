@@ -65,6 +65,7 @@ export async function createSession(
     actingSuperAdminId?: string;
     actingCompanyId?: string;
     absoluteMinutes?: number;
+    totpVerifiedAt?: Date;
   },
 ): Promise<{ token: string; session: Session }> {
   const token = randomBytes(32).toString('base64url');
@@ -75,11 +76,11 @@ export async function createSession(
   const r = await db.query<Row>(
     `with s as (
        insert into sessions (user_id, token_hash, csrf_token, acting_company_id, login_as_by,
-                             created_at, last_seen_at, expires_at, absolute_expires_at)
-       values ($1, $2, $3, $4, $5, $6, $6, $7, $8) returning *
+                             created_at, last_seen_at, expires_at, absolute_expires_at, totp_verified_at)
+       values ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9) returning *
      )
      select ${SESSION_COLUMNS} from s join users u on u.id = s.user_id`,
-    [p.userId, hashToken(token), csrf, p.actingCompanyId ?? null, p.actingSuperAdminId ?? null, now, idle, absolute],
+    [p.userId, hashToken(token), csrf, p.actingCompanyId ?? null, p.actingSuperAdminId ?? null, now, idle, absolute, p.totpVerifiedAt ?? null],
   );
   return { token, session: toSession(r.rows[0]!) };
 }
@@ -134,21 +135,23 @@ export async function revokeSession(db: Pool, token: string): Promise<void> {
   ]);
 }
 
+const secureCookies = () => process.env.APP_ENV !== 'dev';
+
 export function setSessionCookie(reply: FastifyReply, token: string): void {
-  reply.setCookie(SESSION_COOKIE, token, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });
+  reply.setCookie(SESSION_COOKIE, token, { httpOnly: true, secure: secureCookies(), sameSite: 'strict', path: '/' });
 }
 
 /** Keeps the real super-admin session available while the primary cookie acts as company support. */
 export function setReturnSessionCookie(reply: FastifyReply, token: string): void {
-  reply.setCookie(RETURN_SESSION_COOKIE, token, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });
+  reply.setCookie(RETURN_SESSION_COOKIE, token, { httpOnly: true, secure: secureCookies(), sameSite: 'strict', path: '/' });
 }
 
 export function clearReturnSessionCookie(reply: FastifyReply): void {
-  reply.clearCookie(RETURN_SESSION_COOKIE, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });
+  reply.clearCookie(RETURN_SESSION_COOKIE, { httpOnly: true, secure: secureCookies(), sameSite: 'strict', path: '/' });
 }
 
 export function clearSessionCookie(reply: FastifyReply): void {
-  reply.clearCookie(SESSION_COOKIE, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });
+  reply.clearCookie(SESSION_COOKIE, { httpOnly: true, secure: secureCookies(), sameSite: 'strict', path: '/' });
 }
 
 const STATE_CHANGING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
