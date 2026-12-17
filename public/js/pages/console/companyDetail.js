@@ -50,24 +50,25 @@ export async function render(root, ctx) {
   );
 
   function actions() {
-    const totp = el('input', { name: 'totp', inputmode: 'numeric', pattern: '[0-9]{6}', maxlength: '6', required: true, 'aria-label': 'Your authenticator code' });
+    const totp = ctx.me?.totpVerified ? null : el('input', { name: 'totp', inputmode: 'numeric', pattern: '[0-9]{6}', maxlength: '6', required: true, 'aria-label': 'Your authenticator code' });
     const loginAs = el('form', {
       class: 'inline-form',
       onsubmit: async (ev) => {
         ev.preventDefault();
         msg.hide();
         try {
-          await api('POST', `/console/companies/${id}/login-as`, { totp: totp.value.trim() });
+          await api('POST', `/console/companies/${id}/login-as`, totp ? { totp: totp.value.trim() } : {});
           await ctx.refreshMe();
           ctx.navigate('#/board');
         } catch (e) {
-          totp.value = '';
+          if (totp) totp.value = '';
           if (e.status === 409) msg.show('This company is suspended.');
           else if (e.status === 401) msg.show('That authenticator code did not work.');
           else msg.show('Could not start the session.');
         }
       },
-    }, field('Your authenticator code', totp), el('button', { type: 'submit', class: 'primary', disabled: suspended }, 'Log in as this company'));
+    }, totp ? field('Your authenticator code', totp) : el('p', { class: 'hint' }, 'Authenticator verified for this super-admin session. You can switch companies without entering it again.'),
+    el('button', { type: 'submit', class: 'primary', disabled: suspended }, 'Log in as this company'));
 
     const toggle = el('button', {
       type: 'button',

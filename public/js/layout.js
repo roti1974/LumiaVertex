@@ -46,7 +46,7 @@ export function renderHeader(header, me, { onSignOut, current } = {}) {
   if (!me.totpEnabled && !me.acting) right.append(el('a', { href: '#/totp-setup', class: 'nav-link' }, 'Set up authenticator'));
   right.append(
     el('span', { class: 'who' }, me.companyName ? `${me.email} · ${me.companyName}` : me.email),
-    el('button', { type: 'button', class: 'link-button', onclick: () => onSignOut && onSignOut() }, 'Sign out'),
+    el('button', { type: 'button', class: 'link-button', onclick: () => onSignOut && onSignOut() }, me.acting ? 'Return to Super Admin' : 'Sign out'),
   );
   top.appendChild(right);
 
@@ -57,7 +57,7 @@ export function renderHeader(header, me, { onSignOut, current } = {}) {
         { class: 'acting-banner', role: 'alert' },
         el('strong', {}, `Acting on behalf of ${me.companyName ?? 'a company'}`),
         el('span', {}, ` · signed in as platform support by ${me.acting.superAdminEmail}. Everything you do is logged.`),
-        el('button', { type: 'button', class: 'banner-button', onclick: () => onSignOut && onSignOut() }, 'Sign out'),
+        el('button', { type: 'button', class: 'banner-button', onclick: () => onSignOut && onSignOut() }, 'Return to Super Admin'),
       ),
     );
   }

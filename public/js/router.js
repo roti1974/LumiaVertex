@@ -96,10 +96,16 @@ export function navigate(hash) {
 }
 
 async function signOut() {
+  let response = null;
   try {
-    await api('POST', '/auth/logout', {});
+    response = await api('POST', '/auth/logout', {});
   } catch {
     // already signed out
+  }
+  if (response?.returnedToSuperAdmin) {
+    resetCsrf();
+    await refreshMe();
+    return navigate(homeFor(me));
   }
   me = null;
   resetCsrf();

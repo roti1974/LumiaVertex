@@ -15,6 +15,9 @@ import { checkPasswordPolicy, hashPassword, verifyPassword } from '../auth/passw
 import {
   SESSION_COOKIE,
   clearSessionCookie,
+  clearReturnSessionCookie,
+  getSession,
+  RETURN_SESSION_COOKIE,
   createSession,
   revokeSession,
   revokeUserSessions,
@@ -456,12 +459,16 @@ export async function authRoutes(
   app.post('/auth/logout', async (req, reply) => {
     if (req.session == null) return reply.code(401).send({ error: 'unauthenticated' });
     const token = req.cookies[SESSION_COOKIE];
+    const acting = req.session.actingSuperAdminId;
+    const returnToken = acting ? req.cookies[RETURN_SESSION_COOKIE] : undefined;
+    const returnSession = returnToken ? await getSession(db, clock, returnToken) : null;
+    const canReturn = !!acting && returnSession?.role === 'super_admin' &&
+      returnSession.userId === acting && returnSession.actingSuperAdminId === null;
     if (token) await revokeSession(db, token);
     const u = await db.query<{ email: string; company_id: string | null }>(
       'select email, company_id from users where id = $1',
       [req.session.userId],
     );
-    const acting = req.session.actingSuperAdminId;
     await recordLoginEvent(db, {
       userId: req.session.userId,
       companyId: u.rows[0]?.company_id ?? null,
@@ -470,7 +477,13 @@ export async function authRoutes(
       actingSuperAdminId: acting ?? undefined,
       ...ctx(req),
     });
+    if (canReturn && returnToken) {
+      setSessionCookie(reply, returnToken);
+      clearReturnSessionCookie(reply);
+      return { ok: true, returnedToSuperAdmin: true };
+    }
     clearSessionCookie(reply);
-    return { ok: true };
+    clearReturnSessionCookie(reply);
+    return { ok: true, returnedToSuperAdmin: false };
   });
 }
