@@ -91,7 +91,7 @@ describe('phase 1a smoke', () => {
 
     // Edit the first default card.
     await page.click('a[href="#/console/default-cards"]');
-    await page.getByText('Every new company starts with these cards').waitFor();
+    await page.getByRole('button', { name: 'New industry set' }).waitFor();
     await page.getByRole('button', { name: 'Edit' }).first().click();
     await page.fill('form.card-form input[name=title]', 'Quote turnaround (edited)');
     await page.click('form.card-form button[type=submit]');

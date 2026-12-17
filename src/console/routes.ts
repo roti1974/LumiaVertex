@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Clock } from '../clock.js';
 import type { Config } from '../config.js';
 import { createCompany } from '../companies.js';
-import { BASE_NAME } from '../cards/baseCompany.js';
+import { BASE_NAME } from '../cards/constants.js';
 import { listDefaultSets } from '../cards/defaultSets.js';
 import { encryptSecret } from '../crypto/gcm.js';
 import type { Pool } from '../db/pools.js';
