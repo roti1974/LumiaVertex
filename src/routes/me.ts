@@ -32,6 +32,7 @@ export async function meRoutes(app: FastifyInstance, opts: { control: Pool }): P
       companyName: row.company_name,
       acting: s.actingSuperAdminId && row.acting_email ? { superAdminEmail: row.acting_email } : null,
       totpEnabled: row.totp_enabled,
+      totpVerified: s.role === 'super_admin' && !!s.totpVerifiedAt,
       csrfToken: s.csrfToken,
     };
   });

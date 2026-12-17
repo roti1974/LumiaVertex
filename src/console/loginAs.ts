@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { recordLoginEvent } from '../auth/loginHistory.js';
-import { createSession, setSessionCookie } from '../auth/sessions.js';
+import { createSession, SESSION_COOKIE, setReturnSessionCookie, setSessionCookie } from '../auth/sessions.js';
 import { verifyTotpForUser } from '../auth/totp.js';
 import type { Clock } from '../clock.js';
 import type { Config } from '../config.js';
@@ -10,7 +10,7 @@ import { realSuperAdminOnly } from './routes.js';
 
 export const LOGIN_AS_MINUTES = 60;
 
-const body = z.object({ totp: z.string().regex(/^\d{6}$/) });
+const body = z.object({ totp: z.string().regex(/^\d{6}$/).optional() });
 
 /**
  * POST /console/companies/:id/login-as. Registered by app.ts as its own plugin with the same
@@ -43,10 +43,24 @@ export async function loginAsRoutes(
 
     if (company.status === 'suspended') return reply.code(409).send({ error: 'company_suspended' });
 
-    const p = body.safeParse(req.body);
+    const returnToken = req.cookies[SESSION_COOKIE];
+    if (!returnToken) return reply.code(401).send({ error: 'unauthenticated' });
+
+    const p = body.safeParse(req.body ?? {});
     const saId = req.session!.userId;
-    if (!p.success || !(await verifyTotpForUser(authDb, clock, saId, p.data.totp, config.totpEncKey))) {
-      return reply.code(401).send({ error: 'invalid_totp' });
+    if (!req.session!.totpVerifiedAt) {
+      if (!p.success || !p.data.totp || !(await verifyTotpForUser(authDb, clock, saId, p.data.totp, config.totpEncKey))) {
+        // A parallel request may have completed the one-time check while this request was validating.
+        const current = await authDb.query<{ totp_verified_at: Date | null }>(
+          'select totp_verified_at from sessions where id = $1 and revoked_at is null and expires_at > $2',
+          [req.session!.id, clock.now()],
+        );
+        if (!current.rows[0]?.totp_verified_at) return reply.code(401).send({ error: 'invalid_totp' });
+      }
+      await authDb.query(
+        'update sessions set totp_verified_at = coalesce(totp_verified_at, $2) where id = $1',
+        [req.session!.id, clock.now()],
+      );
     }
 
     const { token, session } = await createSession(authDb, clock, {
@@ -63,6 +77,7 @@ export async function loginAsRoutes(
       kind: 'login_as_start',
       actingSuperAdminId: saId,
     });
+    setReturnSessionCookie(reply, returnToken);
     setSessionCookie(reply, token);
     return { banner: `Acting on behalf of ${company.name}`, csrfToken: session.csrfToken };
   });

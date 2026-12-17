@@ -101,7 +101,7 @@ describe('header', () => {
       email: 'support+1@vertexlumia.invalid', role: 'company_admin', companyId: 'c', companyName: 'Acme', acting: { superAdminEmail: 's@x' }, totpEnabled: false,
     });
     expect(h.querySelector('.acting-banner')!.textContent).toContain('Acting on behalf of Acme');
-    expect(h.querySelector('.acting-banner button')!.textContent).toBe('Sign out');
+    expect(h.querySelector('.acting-banner button')!.textContent).toBe('Return to Super Admin');
     expect(texts(h)).not.toContain('Companies');
     expect(texts(h)).not.toContain('Default cards');
     expect(texts(h)).not.toContain('Set up authenticator');

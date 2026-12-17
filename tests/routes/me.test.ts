@@ -47,6 +47,7 @@ describe('GET /me', () => {
       companyName: 'Acme',
       acting: null,
       totpEnabled: true,
+      totpVerified: false,
       csrfToken: expect.any(String),
     });
   });
@@ -62,6 +63,7 @@ describe('GET /me', () => {
       companyName: null,
       acting: null,
       totpEnabled: false,
+      totpVerified: false,
       csrfToken: expect.any(String),
     });
   });
