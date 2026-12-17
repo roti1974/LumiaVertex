@@ -135,7 +135,7 @@ export async function revokeSession(db: Pool, token: string): Promise<void> {
   ]);
 }
 
-const secureCookies = () => process.env.APP_ENV === 'production';
+const secureCookies = () => process.env.APP_ENV !== 'dev';
 
 export function setSessionCookie(reply: FastifyReply, token: string): void {
   reply.setCookie(SESSION_COOKIE, token, { httpOnly: true, secure: secureCookies(), sameSite: 'strict', path: '/' });
@@ -188,4 +188,3 @@ async function sessionPluginImpl(app: FastifyInstance, opts: { db: Pool; clock: 
 
 (sessionPluginImpl as unknown as Record<symbol, boolean>)[Symbol.for('skip-override')] = true;
 export const sessionPlugin = sessionPluginImpl;
-
