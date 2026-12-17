@@ -1,6 +1,6 @@
 import { clear, el } from './dom.js';
 
-export const COMING_NEXT = ['Play', 'Chat', 'Auto-discovery'];
+export const COMING_NEXT = ['Auto-discovery'];
 
 export const isConsoleUser = (me) => !!me && me.role === 'super_admin' && !me.acting;
 export const isCompanyAdmin = (me) => !!me && me.role === 'company_admin';
@@ -28,7 +28,7 @@ export function renderHeader(header, me, { onSignOut, current } = {}) {
       link('#/console/dictionary-templates', 'Data dictionaries'),
     );
   } else if (me.companyId) {
-    nav.append(link('#/board', 'Board'));
+    nav.append(link('#/board', 'Board'), link('#/board', 'Play & Chat'));
     const conn = link('#/connections', 'Connections');
     conn.classList.add('nav-connections');
     conn.prepend(el('span', { class: 'health-dot health-unknown', 'aria-hidden': 'true' }));

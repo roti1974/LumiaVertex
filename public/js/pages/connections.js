@@ -75,10 +75,12 @@ function oauthGuide(kind, callback) {
 export async function render(root, ctx) {
   const msg = messageBox();
   const list = el('div', { class: 'connections' });
+  const companyIndustry = el('section', { class: 'panel company-industry' });
   root.append(
     el('h1', {}, 'Connections'),
-    el('p', { class: 'hint' }, 'Choose which tools the app may use for each connection. Write access starts disabled.'),
+    el('p', { class: 'hint' }, 'Set the company industry once for Play & Chat. Connect business systems below when you are ready. Write access starts disabled.'),
     msg.node,
+    companyIndustry,
     list,
   );
 
@@ -99,10 +101,59 @@ export async function render(root, ctx) {
 
   let data = await api('GET', '/connections');
   const open = new Set(); // cards whose setup form is shown (connect / reconnect)
+  drawCompanyIndustry();
 
   async function reload() {
     data = await api('GET', '/connections');
+    drawCompanyIndustry();
     draw();
+  }
+
+  function drawCompanyIndustry() {
+    const current = data.companyIndustry ?? { industry: null, subIndustry: null };
+    const options = data.industryOptions ?? [];
+    if (!data.canEdit) {
+      companyIndustry.replaceChildren(el('h2', {}, 'Company industry'),
+        el('p', {}, current.industry ? `${current.industry} · ${current.subIndustry}` : 'Not set. Ask a company admin to choose an industry.'));
+      return;
+    }
+    const industry = el('select', { required: true }, el('option', { value: '' }, 'Select an industry'),
+      options.map((item) => el('option', { value: item.industry }, item.industry)));
+    const sub = el('select', { required: true });
+    function fillSubindustries(selected = '') {
+      const values = options.find((item) => item.industry === industry.value)?.subIndustries ?? [];
+      sub.replaceChildren(el('option', { value: '' }, 'Select a sub-industry'),
+        ...values.map((value) => el('option', { value }, value)));
+      sub.disabled = !industry.value;
+      sub.value = selected;
+    }
+    industry.value = current.industry ?? '';
+    fillSubindustries(current.subIndustry ?? '');
+    industry.addEventListener('change', () => fillSubindustries());
+    const guide = el('p', { class: 'hint', role: 'status' }, data.industryGuideAvailable
+      ? 'A matching Base Company guide is ready for Play & Chat.'
+      : current.industry ? 'No matching Base Company guide is available yet. Ask the platform administrator to add one.'
+        : 'Choose your industry to enable the matching Base Company guide in card Play & Chat.');
+    const save = el('button', { type: 'submit', class: 'primary' }, 'Save company industry');
+    companyIndustry.replaceChildren(el('h2', {}, 'Company industry'),
+      el('p', { class: 'hint' }, 'This setting enables card Play & Chat even before a CRM or operations system is connected.'),
+      el('form', { class: 'inline-form', onsubmit: async (event) => {
+        event.preventDefault();
+        if (!industry.value || !sub.value) return;
+        save.disabled = true;
+        try {
+          const result = await api('PUT', '/connections/company-industry', { industry: industry.value, subIndustry: sub.value });
+          data.companyIndustry = result.companyIndustry;
+          data.industryGuideAvailable = result.industryGuideAvailable;
+          guide.textContent = result.industryGuideAvailable
+            ? 'A matching Base Company guide is ready for Play & Chat.'
+            : 'Industry saved. Ask the platform administrator to add a matching Base Company guide.';
+        } catch {
+          msg.show('Could not save the company industry. Choose both an industry and sub-industry, then try again.');
+        } finally {
+          save.disabled = false;
+        }
+      } }, field('Industry', industry), field('Sub-industry', sub), guide, save));
   }
 
   function draw() {

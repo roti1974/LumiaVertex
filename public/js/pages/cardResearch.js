@@ -4,7 +4,7 @@ import { skillDraftButton } from './skillDraft.js';
 
 const errors = {
   ai_not_configured: 'Set the Anthropic API key in Console → AI settings to run Play or Chat.',
-  no_reference: 'Set the company’s industry in Connections to use a matching reference guide.',
+  no_reference: 'Choose the company industry in Connections to use its matching Base Company guide.',
   run_in_progress: 'A run is already in progress for this card.',
   usage_limit: 'This company has reached its AI usage limit.',
   research_failed: 'The run could not produce a verified response. Try again.',
@@ -24,6 +24,13 @@ export function cardResearch(cardId, { onReview, visible }) {
   let skillVersion = 0;
   let generation = 0;
   let starting = false;
+  let hasReference = false;
+  let hasRunning = false;
+  const updateButtons = () => {
+    play.disabled = !hasReference || hasRunning || starting;
+    send.disabled = !hasReference || hasRunning || starting || !question.value.trim();
+  };
+  question.addEventListener('input', updateButtons);
   const node = el('section', {}, scope, originals, companyEditor, message.node, play,
     el('form', {
       class: 'card-form',
@@ -45,9 +52,10 @@ export function cardResearch(cardId, { onReview, visible }) {
     try {
       const { reference, runs } = await api('GET', path);
       if (thisRefresh !== generation || !visible()) return;
+      hasReference = !!reference;
       scope.textContent = reference
         ? `${reference.industry} · ${reference.subIndustry} · ${reference.sample === false ? 'Industry guidance' : 'Historical sample data'}`
-        : 'Set your industry in Connections to use a matching reference guide.';
+        : 'Set the company industry in Connections to use a matching Base Company guide.';
       const files = reference?.files ?? [];
       if (!originals.childElementCount && files.length) {
         originals.append(el('details', {}, el('summary', {}, 'Reference files'),
@@ -76,8 +84,8 @@ export function cardResearch(cardId, { onReview, visible }) {
           } }, field('Instructions for every card in this company', skill), feedback.node, save,
           skillDraftButton(path + '/skill-draft', skill, feedback, (current) => ({ current, scope: 'company' })))));
       }
-      const running = runs.some((run) => run.status === 'running');
-      play.disabled = send.disabled = !reference || running || starting;
+      hasRunning = runs.some((run) => run.status === 'running');
+      updateButtons();
       activity.replaceChildren(...runs.map((run) => {
         const label = run.kind === 'play' ? 'Play' : 'Chat';
         const section = el('section', { class: 'card-form' },
@@ -103,7 +111,7 @@ export function cardResearch(cardId, { onReview, visible }) {
         }
         return section;
       }));
-      if (running) setTimeout(() => {
+      if (hasRunning) setTimeout(() => {
         if (visible() && thisRefresh === generation) void refresh();
       }, 1250);
     } catch {
@@ -115,7 +123,7 @@ export function cardResearch(cardId, { onReview, visible }) {
     const prompt = kind === 'chat' ? question.value.trim() : '';
     if (starting || (kind === 'chat' && !prompt)) return;
     starting = true;
-    play.disabled = send.disabled = true;
+    updateButtons();
     message.hide();
     try {
       await api('POST', path, { id: crypto.randomUUID(), kind, question: prompt });

@@ -73,6 +73,8 @@ const dictionarySettingsBody = z.object({
   industry: z.string().trim().min(1).max(100), subIndustry: z.string().trim().min(1).max(100),
   sampleSize: z.number().int().min(1).max(100),
 }).strict();
+const companyIndustryBody = z.object({ industry: z.string().trim().max(100), subIndustry: z.string().trim().max(100) }).strict()
+  .refine((value) => (value.industry === '') === (value.subIndustry === ''));
 const companyInstructionsBody = z.object({ instructions: z.string().trim().max(8_000) }).strict();
 type DictionarySettings = { industry: string; subIndustry: string; sampleSize: number; instructions: string };
 type MaskOverrides = Map<string, MaskMode>;
@@ -597,13 +599,62 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
       return out;
     });
     const canEdit = s.role === 'company_admin';
+    const company = await control.query<{ industry: string | null; subIndustry: string | null }>(
+      'select industry, sub_industry as "subIndustry" from companies where id = $1', [s.companyId],
+    );
+    const companyIndustry = company.rows[0] ?? { industry: null, subIndustry: null };
     return {
       connections,
+      companyIndustry,
+      industryOptions: await dictionaryOptions(),
+      industryGuideAvailable: companyIndustry.industry ? Boolean((await control.query(
+        'select 1 from base_industry_guides where lower(industry) = lower($1) and lower(sub_industry) = lower($2)',
+        [companyIndustry.industry, companyIndustry.subIndustry],
+      )).rowCount) : false,
       salesforceAvailable: config.salesforce !== null,
       hubspotOAuthAvailable: Boolean(config.hubspotMcp),
       canEdit,
       ...(canEdit ? { oauthCallbacks: { hubspot: oauthCallback('hubspot'), salesforce: oauthCallback('salesforce') } } : {}),
     };
+  });
+
+  app.put('/connections/company-industry', async (req, reply) => {
+    const s = requireAdmin(req, reply);
+    if (!s) return reply;
+    const parsed = companyIndustryBody.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'invalid_request' });
+    const { industry, subIndustry } = parsed.data;
+    if (industry) {
+      const options = await dictionaryOptions();
+      if (!options.some((item) => item.industry === industry && item.subIndustries.includes(subIndustry))) {
+        return reply.code(400).send({ error: 'invalid_classification' });
+      }
+    }
+    if (!industry) {
+      const previous = await control.query<{ industry: string | null; subIndustry: string | null }>(
+        'select industry, sub_industry as "subIndustry" from companies where id = $1', [s.companyId],
+      );
+      await control.query('update companies set industry = null, sub_industry = null where id = $1', [s.companyId]);
+      if (previous.rows[0]?.industry) await control.query(
+        `insert into audit_events (company_id, actor_user_id, action, detail, created_at)
+         values ($1, $2, 'company_industry_changed', $3, $4)`,
+        [s.companyId, s.userId, JSON.stringify({ from: previous.rows[0], to: null }), clock.now()],
+      );
+      return { companyIndustry: { industry: null, subIndustry: null }, industryGuideAvailable: false };
+    }
+    const previous = await control.query<{ industry: string | null; subIndustry: string | null }>(
+      'select industry, sub_industry as "subIndustry" from companies where id = $1', [s.companyId],
+    );
+    await control.query('update companies set industry = $2, sub_industry = $3 where id = $1', [s.companyId, industry, subIndustry]);
+    if (previous.rows[0]?.industry !== industry || previous.rows[0]?.subIndustry !== subIndustry) await control.query(
+      `insert into audit_events (company_id, actor_user_id, action, detail, created_at)
+       values ($1, $2, 'company_industry_changed', $3, $4)`,
+      [s.companyId, s.userId, JSON.stringify({ from: previous.rows[0], to: { industry, subIndustry } }), clock.now()],
+    );
+    const guide = await control.query(
+      'select 1 from base_industry_guides where lower(industry) = lower($1) and lower(sub_industry) = lower($2)', [industry, subIndustry],
+    );
+    return { companyIndustry: { industry, subIndustry }, industryGuideAvailable: Boolean(guide.rowCount) };
   });
 
   app.put('/connections/hubspot', async (req, reply) => {

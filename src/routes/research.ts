@@ -43,6 +43,13 @@ export async function researchRoutes(app: FastifyInstance, opts: {
        ) order by 1, 2 limit 4`, [JSON.stringify(tags)],
     )).rows;
   }
+  const companyIndustry = async (company: string): Promise<Industry | undefined> => {
+    const { rows } = await control.query<{ industry: string | null; subIndustry: string | null }>(
+      'select industry, sub_industry as "subIndustry" from companies where id = $1', [company],
+    );
+    const row = rows[0];
+    return row?.industry && row.subIndustry ? { industry: row.industry, subIndustry: row.subIndustry } : undefined;
+  };
   const expired = async (company: string, cardId: string) => withCompany(data, company, (c) => c.query(
     `update card_research_runs set status = 'failed', error = 'interrupted', finished_at = now()
      where card_id = $1 and status = 'running' and created_at < now() - interval '3 minutes'`, [cardId],
@@ -57,6 +64,7 @@ export async function researchRoutes(app: FastifyInstance, opts: {
     if (!company) return reply.code(401).send({ error: 'unauthenticated' });
     const { cardId } = req.params;
     if (!id.safeParse(cardId).success) return reply.code(404).send({ error: 'not_found' });
+    const companyTag = await companyIndustry(company);
     await expired(company, cardId);
     const found = await withCompany(data, company, async (c) => {
       if (!(await c.query('select 1 from cards where id = $1', [cardId])).rowCount) return null;
@@ -67,7 +75,7 @@ export async function researchRoutes(app: FastifyInstance, opts: {
       const { rows } = await c.query<Run>(
         'select * from card_research_runs where card_id = $1 order by created_at desc, id desc limit 30', [cardId],
       );
-      return { source, sources, rows, guide: source ? null : (await industryGuides(c))[0] };
+      return { source, sources, rows, guide: source ? null : (await industryGuides(c, companyTag))[0] };
     });
     if (!found) return reply.code(404).send({ error: 'not_found' });
     return {
@@ -169,6 +177,7 @@ export async function researchRoutes(app: FastifyInstance, opts: {
     const parsed = start.safeParse(req.body);
     if (!id.safeParse(cardId).success || !parsed.success) return reply.code(400).send({ error: 'invalid_request' });
     const body = parsed.data;
+    const companyTag = await companyIndustry(company);
     const settings = await getAiSettingsForCompany(control, company, config.settingsEncKey);
     if (!settings.apiKey) return reply.code(409).send({ error: 'ai_not_configured' });
     await expired(company, cardId);
@@ -180,7 +189,7 @@ export async function researchRoutes(app: FastifyInstance, opts: {
       const reference = (await c.query<Industry & { context_enc: string; skill_enc: string | null }>(
         'select industry, sub_industry as "subIndustry", context_enc, skill_enc from sample_reference',
       )).rows[0];
-      const guides = await industryGuides(c, reference);
+      const guides = await industryGuides(c, reference ?? companyTag);
       if (!reference && !guides.length) return { error: 'no_reference' } as const;
       const card = rowToCard(row);
       const related = (await c.query<{ title: string; what: string; examples: string }>(
