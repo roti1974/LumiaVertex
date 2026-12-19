@@ -55,3 +55,19 @@ These are pilot requirements. Existing Play and Chat evidence controls are a sta
 | A source record contains instructions or the model suggests an unsupported qualitative or numeric claim | Keep retrieved content as data, enforce source permissions, and omit unsupported claims from the answer, card and export. |
 | The evidence, approved mapping, or permission changes after the answer was saved | Re-evaluate freshness and access when opening or exporting a result and before using it in a new answer. Never display revoked evidence. |
 | A stakeholder resolves an ambiguous booking definition | Explain why it was needed, save the scoped decision, and rerun the dependent check. The same verified result and assumptions appear in the card, Chat, Summary and export. |
+
+## 6. Guided card experience
+
+Give each card one visible next action based on its state. Keep **Ask**, **Understand**, and **Test** available on the same card. Show the metric, selected period, result status and next action above the details. Preserve the selected card, question, filters and progress when the user opens evidence or returns later.
+
+| Step | What the user sees and does |
+| --- | --- |
+| **1. Ask** | Offer two or three questions tailored to the card and a plain-language question box. For the booking handoff card, start with “How many confirmed bookings had a shipment?” and “Which bookings are still unmatched?” Show the proposed period and definition in plain language. Let the user adjust them before running if they affect the result. |
+| **2. Resolve a question, if needed** | Put one business decision on screen at a time. Show what Vertex found, why the answer matters, and two or three choices when the evidence supports them. Include **Something else**, **I don’t know**, and **Send to data owner**. For example, “Does Closed Won mean accepted quote or confirmed booking? This decides which records count.” Show what will stay pending and keep independent work moving. |
+| **3. Understand the answer** | Lead with the result and status, then explain the count in everyday language. Example: “Verified: 5 of 6 confirmed bookings had a shipment (83.3%). One booking had no match.” Show the reporting period, a short explanation of exclusions, and a **See what was counted** link. Use plain-language status labels for incomplete, sample-only, historical, estimated, and stale results. |
+| **4. Test or reproduce it** | Offer **Run check** or **Rerun with different dates** from the answer. Preview in plain language what will be read and counted. Show **Expected**, **Actual**, and **Why this passed or failed** together. Put query details, source references, and the evidence download under **View evidence** for users who need them. Clearly label examples and what-if runs. |
+| **5. Decide what to do next** | Offer **Review recommendation** for a verified card, **Provide missing input** for a blocked card, or **Rerun check** for a stale card. Tell the user what was saved and what will happen next. Link to a specific source or setup step when the card cannot resolve the issue itself. |
+
+While work runs, show the current action in words, such as “Checking which bookings have shipments,” along with the status of completed checks. If a check fails, keep the question and filters visible and show a useful recovery action. If the stakeholder returns later, surface the next unanswered question or review task on the card.
+
+**Usability pass:** A freight operations user unfamiliar with Vertex can start from the booking handoff card, ask a suggested question, answer or route the mapping question, explain the result and why it is trustworthy, and rerun the check without help from the project team or writing SQL. Test the same journey with incomplete source coverage and verify the user can tell what is missing, why it matters, and how to continue.
