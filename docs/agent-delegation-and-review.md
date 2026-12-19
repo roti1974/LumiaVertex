@@ -10,6 +10,16 @@ This implementation plan extends the [onboarding design](onboarding-and-ai-agent
 - An agent's agreement is quality feedback. The application must enforce permissions, execute approved queries, calculate metrics, and decide pass/fail from recorded evidence and approved thresholds. Two agents agreeing cannot publish a claim or approve a new business definition. If the check or evidence is inconclusive, mark the result blocked or partial.
 - Make room for multiple model passes, independent review, and deeper investigation where they can materially improve the result. Do not cut those passes to save tokens. Set workload limits for source protection, runaway delegation, and recovery. Stop repeated attempts when they can no longer produce new evidence. Show the user which check is still running or what is blocked.
 
+## Choose the orchestration mode per task
+
+| Mode | When to use it | Who coordinates |
+| --- | --- | --- |
+| Direct execution | The question matches an approved query or calls for one bounded model task. | Vertex runs the approved query or calls one agent. |
+| SDK or provider delegation | A complex question fits one approved data scope and a supported runtime can coordinate several specialists in a single run. | Vertex submits one scoped job. The runtime manages the internal task fan-out and returns a structured answer, evidence references, and the trace required for review. Use supported application integrations such as [Claude Agent SDK subagents](https://claude.com/resources/articles/skills-explained) or [OpenAI Agents SDK delegation](https://developers.openai.com/api/docs/guides/agents/orchestration). Verify the actual runtime's capabilities and hosting model before enabling it. |
+| Vertex-managed workflow | The task spans sources with different access policies, needs a durable checkpoint or stakeholder approval, must resume after an interruption, or lacks adequate runtime controls or evidence. | Vertex owns the steps and can delegate an individual step to a supported runtime. |
+
+In every mode, Vertex owns the company scope, current permissions, masking, connector allowlists, verified metrics, evidence retention, and publication decisions. Provider and SDK workers use only Vertex-approved read tools. A runtime that cannot enforce this scope or return enough evidence for the checks cannot handle the task directly. Claude Code and ChatGPT/Codex illustrate the user experience. Verify the supported API or SDK separately. The user asks once and sees one answer and progress display regardless of which mode runs.
+
 ## One question can start several agents
 
 Apply delegation to individual user questions in Card Chat and Play as well as onboarding. The user asks once and receives one answer. A routine question can use an approved query directly. A complex, comparative or cross-system question can fan out automatically:
