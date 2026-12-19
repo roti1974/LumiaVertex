@@ -23,6 +23,15 @@ This is the delivery checklist for the [onboarding and AI agent design](onboardi
 | Full freight-forwarding card set | Author the reusable set against all 69 reference cards across 10 populated lanes. Add explicit data requirements, validation criteria and company-specific skills for every supported card. Keep historical customer facts in Base Company. |
 | Company roadmap ranking | Rank approved company opportunities from verified impact, urgency, evidence quality and implementation effort. Show blockers, assumptions and sources for each recommendation. |
 
+## Four pilot work items
+
+1. **Enforce one connection policy.** Require verified read-only access and an approved tool allowlist. Add the default-on upstream masking choice, field exclusion, and immediate revocation checks. The onboarding policy supersedes earlier write-capable and post-ingress masking options.
+2. **Require evidence before publishing.** Define who approves mappings, metric definitions, and publication. Track **Data found**, **Verified**, and **Stale** separately. Record the approved query, coverage, grain, reporting window, and assumptions behind each verified result.
+3. **Make workflow changes and recovery safe.** Pin the relevant versions for each run, revalidate affected work when dependencies change, and make retries and resets safe against duplicate cards or late results. Test pause, resume, revocation, and worker restart.
+4. **Prove one booking-to-shipment result before expanding the card set.** Run the synthetic fixture and a live reconciliation with one CRM and one independent operations source. Have the freight operations owner reproduce the headline number and approve the recommendation before expanding to the 69-card set.
+
+All four are pending implementation or pilot verification. The [freight-forwarding pilot release gates](freight-pilot-release-gates.md) contain their pass/fail criteria.
+
 ## Pilot acceptance
 
 Authorize one CRM and one independent freight-forwarding operations source. Confirm an ambiguous business definition with the stakeholder, validate a booking-to-shipment join and reproduce a ranked card's metric from approved source results. Exercise the CRM-only path, unauthorized writes, protected fields, revocation, tenant isolation and pause, resume and reset while a run is in progress.
