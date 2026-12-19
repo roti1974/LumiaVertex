@@ -1,0 +1,28 @@
+# Agent delegation, independent review, and guided decisions
+
+This implementation plan extends the [onboarding design](onboarding-and-ai-agents.md) and its [freight pilot release gates](freight-pilot-release-gates.md). Start with one verified booking-to-shipment card across one CRM and one independent operations source. The workflow below is planned.
+
+## Automate the work between agents
+
+- An agent can request a specialist task through the Vertex workflow. Each request declares the proposed task, expected output, evidence references, required access, and what decision the result will unblock. The application validates the request, checks the task is allowed, and dispatches it with the minimum approved company context. The same rules apply to follow-up requests made by the specialist.
+- Run independent work in parallel where dependencies allow. For example, profile the two sources separately, then give their approved profiles to the Cross-System Mapper. An agent may ask the Validation Planner for a targeted check when a relationship is ambiguous.
+- Add an **independent reviewer** task with its own Super Admin skill. It reviews material mappings, test plans, facts, and ranking claims. Where feasible, ask it to derive an expected result from the approved definition and source evidence before showing the producer's conclusion. Give it explicit options to pass, request a named check, or report a discrepancy. Record both outputs and the reason for the final disposition.
+- An agent's agreement is quality feedback. The application must enforce permissions, execute approved queries, calculate metrics, and decide pass/fail from recorded evidence and approved thresholds. Two agents agreeing cannot publish a claim or approve a new business definition. If the check or evidence is inconclusive, mark the result blocked or partial.
+- Make room for multiple model passes, independent review, and deeper investigation where they can materially improve the result. Do not cut those passes to save tokens. Set workload limits for source protection, runaway delegation, and recovery. Stop repeated attempts when they can no longer produce new evidence. Show the user which check is still running or what is blocked.
+
+## Give the workflow one approved business model
+
+- Store company definitions, source ownership, grain, join rules, filters, and approved queries as versioned records. Allow agents to propose updates. Reuse an approved definition or stakeholder answer exactly within its scope, after checking freshness and access.
+- Start with one approved booking-to-shipment query and a separate evaluation set. Run evaluation questions the answering agent has not seen as examples. Test expected results, valid refusal or clarification, permissions, and consistency across the card, Chat, Summary, and export.
+- Save user corrections separately from approved definitions. A date-filter correction can rerun the current question immediately. A change to what counts as a confirmed booking goes to the data owner for confirmation, then triggers checks only for the affected results.
+
+## Keep the user's path simple
+
+1. **Start with one next action.** The card suggests a useful question or says what Vertex is checking. The stakeholder can see progress and return later. Keep agent-by-agent details under the run log.
+2. **Resolve what can be resolved automatically.** Search approved definitions, previous answers, known reports and permitted source evidence before interrupting the user. Reuse a confirmed answer when its scope matches. Combine duplicate questions and continue independent work.
+3. **Ask when the answer changes the result.** Show what Vertex checked, why the decision matters, the affected metric, and two or three supported choices. Offer **I don't know** and **Send to data owner**. Avoid asking the user to identify technical fields or write queries when Vertex can show likely candidates.
+4. **Return a result people can verify.** Show the answer first, including its scope and any limitation. Offer **See what was counted**, **Correct this answer**, and **Rerun check** on the same card. Show whether a correction was applied to the current run or sent for a shared definition review.
+
+## Pilot acceptance
+
+Exercise a producer that proposes a wrong join and a reviewer that agrees with it. The application must still block publication when the independent source reconciliation fails. Then resolve one real ambiguity with the company owner and verify that the decision is reused on the next relevant card. Record time to first verified card, how many questions the user had to answer, which findings were corrected by review, and whether the same number is reproducible in every view.
