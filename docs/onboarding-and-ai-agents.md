@@ -67,6 +67,58 @@ The workflow and these continuous quality gates are planned. An individual valid
 
 For freight forwarding, see the [business guide](dictionaries/freight-forwarding/business-guide.md) and [investigation instructions](dictionaries/freight-forwarding/instructions.md). The source defaults cover [HubSpot](dictionaries/freight-forwarding/hubspot.md), [Salesforce](dictionaries/freight-forwarding/salesforce.md), and [operations systems](dictionaries/freight-forwarding/operations.md).
 
+## Agent workflow diagram
+
+```mermaid
+flowchart TD
+    Start["Approved read-only connections and masking choice"] --> Workflow["Vertex onboarding workflow"]
+    Workflow --> Classifier["Industry Classifier"]
+    Classifier -->|Confirmed sub-industry| Profile["Source Profiler"]
+    Profile -->|Source inventory and coverage| Dictionary["Dictionary Builder"]
+    Library["Versioned sub-industry guide, query instructions, source dictionaries and default cards"] --> Dictionary
+    Dictionary -->|Per-source dictionary drafts| Mapping["Cross-System Mapper"]
+    Mapping -->|Candidate joins and source owners| Validate["Validation Planner"]
+    Validate -->|Proposed tests| Check["Application runs read-only checks"]
+    Check -->|Verified data and approved mappings| Discovery["Overall Discovery"]
+    Library --> Discovery
+    Discovery -->|Cited company brief| Cards["Card Assessor"]
+    Library --> Cards
+    Cards -->|Reviewed company cards| Summary["Summary Curator"]
+    Cards -->|Approved card skill and evidence| Coach["Card Coach: Play and Chat"]
+    Discovery -->|Selected stage and approved evidence| Stage["Stage Investigator"]
+    Stage -->|New card candidates for review| Cards
+    Summary --> Board["Company board and ranked Summary"]
+    Coach -->|Reviewed draft or cited answer| Board
+    Check -->|Unresolved business decision| Feedback["Company owner answers or approves"]
+    Feedback -->|Saved answer; resume affected step| Workflow
+    Shared["Company-scoped PostgreSQL records: artifacts, approvals, checks and run state"] <--> Workflow
+    Admin["Super admin edits skill instructions"] --> Draft["Skill Drafting Assistant"]
+    Draft -->|Reviewed and saved skill version| Skills["Platform skill library"]
+    Skills --> Workflow
+```
+
+The main path shows the intended workflow, including planned steps. The application checks each step's inputs and outputs, saves the results and their evidence per company, and routes unclear business definitions to a stakeholder wherever they arise. The diagram shows one such feedback loop. With a single source, the workflow can validate that source and mark cross-system checks as skipped. Stage Investigator and Card Coach can also run after onboarding. Skill Drafting Assistant runs when an editor requests a draft.
+
+## Agent inputs and outputs
+
+Each agent reads its configured platform skill. Company-specific skills, artifacts and evidence are included according to the task and approved access.
+
+| Agent | Main inputs | Main outputs |
+| --- | --- | --- |
+| Industry Classifier | Company identity, permitted public business information, industry catalog | Industry and sub-industry suggestion, rationale, or a request for confirmation |
+| Source Profiler | Authorized source schema, sampled or aggregate coverage, source template, masking policy | Source inventory, likely business objects, field coverage, limitations and questions |
+| Dictionary Builder | Source inventory, permitted samples, sub-industry guide and query instructions, provider defaults | Draft company dictionary and query instructions for one source, with unresolved field meanings |
+| Cross-System Mapper | Source dictionaries, schema and permitted evidence, business glossary, confirmed company answers | Concept mappings, candidate joins and cardinality, proposed sources of truth and open questions |
+| Validation Planner | Reviewed source definitions and mappings, expected grain, approved metric definitions and known totals | Proposed read-only checks, expected results and acceptance criteria |
+| Overall Discovery | Full sub-industry guide, verified company evidence, approved mappings and stakeholder answers | Cited company brief on services, operating processes, owners, handoffs, pain points and gaps |
+| Card Assessor | Default card skill and acceptance criteria, relevant guide sections, company brief and validated evidence | Card relevance and readiness, a localized card and skill draft, and gaps or questions for the owner |
+| Stage Investigator | Selected stage, company brief, approved sources and metrics, stage investigation skill | Evidence-backed bottlenecks and new use-case drafts for review |
+| Summary Curator | Reviewed cards, verified impact and urgency, evidence quality, effort and confirmed assumptions | Ranking rationale, recommended Summary cards and important blockers |
+| Card Coach | Card, approved localized skill, allowed company context and evidence, current question for Chat | A Play draft or cited Chat answer, plus any missing evidence or follow-up question |
+| Skill Drafting Assistant | Current skill text, scope, user request and permitted examples | Draft instructions for a human to review and save |
+
+The **application** executes the Validation Planner's proposed tests. It records the actual result, coverage, pass or fail reason, evidence and any stakeholder decision needed before dependent work can proceed.
+
 ## Workflow implementation
 
 Use the existing TypeScript application and model SDK. Store per-company runs, steps, attempts, feedback, checkpoints and events in PostgreSQL. A background worker claims eligible steps and calls a model task only where interpretation, synthesis or question drafting is needed. The application owns credentials, allowed fields, query execution, calculations, approvals, retries and state transitions. Derive progress from persisted events. A separate agent framework is optional if the number of workflows or queues later makes orchestration difficult to maintain.
