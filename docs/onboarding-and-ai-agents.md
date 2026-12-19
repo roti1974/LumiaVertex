@@ -4,6 +4,8 @@ This design covers the flow from connection to a company-specific roadmap. Start
 
 See the [implementation status](implementation-status.md) for what the application supports today and the remaining work.
 
+Use the [freight-forwarding pilot release gates](freight-pilot-release-gates.md) to verify the connection policy, evidence quality, workflow recovery, and the first booking-to-shipment result.
+
 ## What the company sees
 
 **Connect** opens provider consent for a supported source. After consent, show the selected account, access summary, and a checked **Mask sensitive record values** setting before **Start discovery**. Only a company admin can change this setting or start the onboarding run.
@@ -48,6 +50,88 @@ A skill is versioned investigation guidance. An agent is a defined model task wi
 | **Skill Drafting Assistant** | Suggests edits to an editable skill. A human reviews and saves changes. | Existing skill text, scope-specific examples, evidence and privacy rules. |
 
 The shared platform skills live in **Console → Skills**. **Console → Base Company** holds separate Markdown for each sub-industry's business guide and investigation instructions. **Console → Data dictionaries** holds provider templates. **Console → Default cards** holds base cards and their skills. Opening a company card and choosing **Skill** shows the base card instructions and the current approved company card skill. Record the versions used by each run. Source records, notes and transcripts are data. They cannot change tool access or the system's instructions.
+
+### Orchestration and continuous quality checks
+
+- **Orchestration — the Vertex onboarding workflow.** Application code in the background worker and PostgreSQL decides which steps run, passes approved outputs between agents, and handles questions, pause, resume, and retry. There is no orchestrator agent or editable orchestration skill.
+- **Test design — the Validation Planner agent and skill.** This agent proposes company-specific checks for source coverage, metric definitions, join keys and cardinality, duplicates, unmatched records, and reconciliation. The company can confirm business rules when evidence leaves them ambiguous.
+- **Continuous quality gates — the application.** Before each dependent step, verify that its inputs and approvals are current. After each step, validate the output against its required structure and evidence. Recheck affected mappings and metrics when upstream data, permissions, or definitions change. Check that published card claims trace to approved evidence and that estimates identify their assumptions. Record the check, result, and reason. Block dependent work on a failed check or unresolved question while independent work can continue.
+
+The workflow and these continuous quality gates are planned. An individual validation run alone does not establish that later outputs are still valid.
+
+### Code, configuration, and skills
+
+| Responsibility | Application code | Reviewed configuration or skill |
+| --- | --- | --- |
+| **Vertex onboarding workflow** | Enforces step dependencies and transitions, dispatches agents, persists checkpoints, routes approvals, and handles pause, resume, retry and reset. | Configuration specifies required steps and sources, approval owners, and which check failures block dependent work. Workflow transitions are enforced by code. |
+| **Application validation checks** | Executes permitted read-only queries, calculates measurements, applies pass or fail rules, records evidence and rechecks affected results after inputs change. | Reviewed configuration defines required fields, expected join relationships, coverage thresholds and reconciliation tolerances. Version the settings used for each check. |
+| **Validation Planner skill** | Validates proposed test specifications and controls which reads can run. | The super admin can edit guidance on what to investigate, which tests to propose, how to explain a failure and when to ask a stakeholder. |
+
+For a booking-to-shipment check, the Validation Planner proposes the test. The company owner confirms what qualifies as a booking and the acceptable match rate. The application measures the rate against approved sources, records coverage and the result, and blocks dependent cards if the check fails. The agent can explain the failure and suggest what to investigate next.
+
+## Which agent uses each kind of default guidance?
+
+| Guidance | Agent and how it uses it | Status |
+| --- | --- | --- |
+| Sub-industry business guide and investigation instructions, plus the default dictionary and provider instructions for the connected system | **Dictionary Builder** starts from these defaults after the company’s sub-industry is selected. It uses the permitted schema and samples to draft a dictionary and query instructions for that company’s connection. | Implemented |
+| Full sub-industry business guide and investigation instructions | **Overall Discovery** uses these to understand the company’s operating model and decide what to investigate. Its brief draws on validated company data and stakeholder confirmations. | Planned |
+| Each default card’s investigation skill and acceptance criteria | **Card Assessor** uses these as the starting point for that card. It combines them with the relevant sub-industry guidance, the Overall Discovery brief, and the card’s validated evidence to draft a company-specific skill. | Planned |
+
+For freight forwarding, see the [business guide](dictionaries/freight-forwarding/business-guide.md) and [investigation instructions](dictionaries/freight-forwarding/instructions.md). The source defaults cover [HubSpot](dictionaries/freight-forwarding/hubspot.md), [Salesforce](dictionaries/freight-forwarding/salesforce.md), and [operations systems](dictionaries/freight-forwarding/operations.md).
+
+## Agent workflow diagram
+
+```mermaid
+flowchart TD
+    Start["Approved read-only connections and masking choice"] --> Workflow["Vertex onboarding workflow"]
+    Workflow --> Classifier["Industry Classifier"]
+    Classifier -->|Confirmed sub-industry| Profile["Source Profiler"]
+    Profile -->|Source inventory and coverage| Dictionary["Dictionary Builder"]
+    Library["Versioned sub-industry guide, query instructions, source dictionaries and default cards"] --> Dictionary
+    Dictionary -->|Per-source dictionary drafts| Mapping["Cross-System Mapper"]
+    Mapping -->|Candidate joins and source owners| Validate["Validation Planner"]
+    Validate -->|Proposed tests| Check["Application runs read-only checks"]
+    Check -->|Verified data and approved mappings| Discovery["Overall Discovery"]
+    Library --> Discovery
+    Discovery -->|Cited company brief| Cards["Card Assessor"]
+    Library --> Cards
+    Cards -->|Reviewed company cards| Summary["Summary Curator"]
+    Cards -->|Approved card skill and evidence| Coach["Card Coach: Play and Chat"]
+    Discovery -->|Selected stage and approved evidence| Stage["Stage Investigator"]
+    Stage -->|New card candidates for review| Cards
+    Summary --> Board["Company board and ranked Summary"]
+    Coach -->|Reviewed draft or cited answer| Board
+    Check -->|Unresolved business decision| Feedback["Company owner answers or approves"]
+    Feedback -->|Saved answer; resume affected step| Workflow
+    Shared["Company-scoped PostgreSQL records: artifacts, approvals, checks and run state"] <--> Workflow
+    Admin["Super admin edits skill instructions"] --> Draft["Skill Drafting Assistant"]
+    Draft -->|Reviewed and saved skill version| Skills["Platform skill library"]
+    Skills --> Workflow
+```
+
+The main path shows the intended workflow, including planned steps. The application checks each step's inputs and outputs, saves the results and their evidence per company, and routes unclear business definitions to a stakeholder wherever they arise. The diagram shows one such feedback loop. With a single source, the workflow can validate that source and mark cross-system checks as skipped. Stage Investigator and Card Coach can also run after onboarding. Skill Drafting Assistant runs when an editor requests a draft.
+
+## Agent inputs and outputs
+
+Each agent reads its configured platform skill. Company-specific skills, artifacts and evidence are included according to the task and approved access.
+
+| Agent | Main inputs | Main outputs |
+| --- | --- | --- |
+| Industry Classifier | Company identity, permitted public business information, industry catalog | Industry and sub-industry suggestion, rationale, or a request for confirmation |
+| Source Profiler | Authorized source schema, sampled or aggregate coverage, source template, masking policy | Source inventory, likely business objects, field coverage, limitations and questions |
+| Dictionary Builder | Source inventory, permitted samples, sub-industry guide and query instructions, provider defaults | Draft company dictionary and query instructions for one source, with unresolved field meanings |
+| Cross-System Mapper | Source dictionaries, schema and permitted evidence, business glossary, confirmed company answers | Concept mappings, candidate joins and cardinality, proposed sources of truth and open questions |
+| Validation Planner | Reviewed source definitions and mappings, expected grain, approved metric definitions and known totals | Proposed read-only checks, expected results and acceptance criteria |
+| Overall Discovery | Full sub-industry guide, verified company evidence, approved mappings and stakeholder answers | Cited company brief on services, operating processes, owners, handoffs, pain points and gaps |
+| Card Assessor | Default card skill and acceptance criteria, relevant guide sections, company brief and validated evidence | Card relevance and readiness, a localized card and skill draft, and gaps or questions for the owner |
+| Stage Investigator | Selected stage, company brief, approved sources and metrics, stage investigation skill | Evidence-backed bottlenecks and new use-case drafts for review |
+| Summary Curator | Reviewed cards, verified impact and urgency, evidence quality, effort and confirmed assumptions | Ranking rationale, recommended Summary cards and important blockers |
+| Card Coach | Card, approved localized skill, allowed company context and evidence, current question for Chat | A Play draft or cited Chat answer, plus any missing evidence or follow-up question |
+| Skill Drafting Assistant | Current skill text, scope, user request and permitted examples | Draft instructions for a human to review and save |
+
+The **application** executes the Validation Planner's proposed tests. It records the actual result, coverage, pass or fail reason, evidence and any stakeholder decision needed before dependent work can proceed.
+
+The [agent delegation and review plan](agent-delegation-and-review.md) defines how agents request specialist work, run independent reviews, and resolve routine questions before involving a stakeholder.
 
 ## Workflow implementation
 
