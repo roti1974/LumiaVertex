@@ -57,6 +57,16 @@ The shared platform skills live in **Console → Skills**. **Console → Base Co
 
 The workflow and these continuous quality gates are planned. An individual validation run alone does not establish that later outputs are still valid.
 
+### Code, configuration, and skills
+
+| Responsibility | Application code | Reviewed configuration or skill |
+| --- | --- | --- |
+| **Vertex onboarding workflow** | Enforces step dependencies and transitions, dispatches agents, persists checkpoints, routes approvals, and handles pause, resume, retry and reset. | Configuration specifies required steps and sources, approval owners, and which check failures block dependent work. Workflow transitions are enforced by code. |
+| **Application validation checks** | Executes permitted read-only queries, calculates measurements, applies pass or fail rules, records evidence and rechecks affected results after inputs change. | Reviewed configuration defines required fields, expected join relationships, coverage thresholds and reconciliation tolerances. Version the settings used for each check. |
+| **Validation Planner skill** | Validates proposed test specifications and controls which reads can run. | The super admin can edit guidance on what to investigate, which tests to propose, how to explain a failure and when to ask a stakeholder. |
+
+For a booking-to-shipment check, the Validation Planner proposes the test. The company owner confirms what qualifies as a booking and the acceptable match rate. The application measures the rate against approved sources, records coverage and the result, and blocks dependent cards if the check fails. The agent can explain the failure and suggest what to investigate next.
+
 ## Which agent uses each kind of default guidance?
 
 | Guidance | Agent and how it uses it | Status |
