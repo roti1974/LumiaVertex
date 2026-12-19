@@ -72,6 +72,14 @@ While work runs, show the current action in words, such as “Checking which boo
 
 **Usability pass:** A freight operations user unfamiliar with Vertex can start from the booking handoff card, ask a suggested question, answer or route the mapping question, explain the result and why it is trustworthy, and rerun the check without help from the project team or writing SQL. Test the same journey with incomplete source coverage and verify the user can tell what is missing, why it matters, and how to continue.
 
+### Vertex leads the investigation
+
+Opening a card starts with a recommended investigation and a clear **Investigate this card** action. Vertex generates most investigative questions itself. It directs those questions to approved sources and specialist agents, relates the answers to one another, and schedules the next useful check when a finding warrants it. For example, after detecting a high booking rate among leads logged as contacted late, Vertex checks which bookings happened before contact before interpreting the result. Progress shows the question being checked and what was learned, with agent details available on demand.
+
+The stakeholder can contribute an answer, correct a definition, or change direction at any point. Offer a small set of relevant follow-up actions such as **Compare call attempts with real conversations**, **Show which records were excluded**, and **Ask your own question**. When Vertex needs a person, it explains what it already checked and why the decision changes the outcome. It offers supported options and a way to send the question to the owner.
+
+**Pass:** A new user can start an investigation and get a verified answer without drafting intermediate prompts. Vertex generates, executes and connects useful follow-up checks on its own. If an unresolved business rule requires a person, one guided clarification unblocks the affected work. If the stakeholder chooses a suggested follow-up, Vertex keeps the approved evidence and definitions in scope.
+
 ## 7. End-to-end tests for multi-agent analysis
 
 Run the same representative questions against each enabled execution mode on a fixed, authorized fixture. Compare the structured facts and evidence rather than the phrasing. Capture which mode ran, source access, model and skill versions, completed checks, and any human decisions. Include both common questions and held-out phrasings the agents do not receive as examples.
