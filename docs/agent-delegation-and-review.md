@@ -10,6 +10,17 @@ This implementation plan extends the [onboarding design](onboarding-and-ai-agent
 - An agent's agreement is quality feedback. The application must enforce permissions, execute approved queries, calculate metrics, and decide pass/fail from recorded evidence and approved thresholds. Two agents agreeing cannot publish a claim or approve a new business definition. If the check or evidence is inconclusive, mark the result blocked or partial.
 - Make room for multiple model passes, independent review, and deeper investigation where they can materially improve the result. Do not cut those passes to save tokens. Set workload limits for source protection, runaway delegation, and recovery. Stop repeated attempts when they can no longer produce new evidence. Show the user which check is still running or what is blocked.
 
+## One question can start several agents
+
+Apply delegation to individual user questions in Card Chat and Play as well as onboarding. The user asks once and receives one answer. A routine question can use an approved query directly. A complex, comparative or cross-system question can fan out automatically:
+
+1. **Interpret the question.** Resolve approved definitions, period, grain, and access. Show the user the interpretation if it materially affects the result.
+2. **Investigate in parallel.** Dispatch specialists for each relevant source or subquestion. For a Salesforce booking-to-shipment question, one branch can establish the eligible booking cohort, another can find shipment events in the operations source, and a third can check the approved join and look for duplicates or unmatched records. Reuse shared source reads where the approved filters and freshness match.
+3. **Reconcile independently.** Use the application to execute read-only queries through the connector, including Salesforce MCP when that is the configured source. Calculate the result at the approved grain. Give the reviewer the definitions and permitted evidence to reproduce the result or request a targeted follow-up. Claim only what the sources support.
+4. **Return a single answer.** Show the headline, scoped evidence, and useful breakdowns. Tell the user what remains unresolved and why. Offer **See what was counted**, **Correct this answer**, or **Rerun check**. During the run, show progress in business terms such as “Checking which confirmed bookings have shipments.” Keep the individual agent steps in the run log.
+
+**Pass:** A single cross-system question starts independent specialist tasks without a separate user action. The answer reconciles to the approved fixture or returns a precise blocker. Ask the user only when approved definitions and permitted evidence cannot resolve a decision that would change the result.
+
 ## Give the workflow one approved business model
 
 - Store company definitions, source ownership, grain, join rules, filters, and approved queries as versioned records. Allow agents to propose updates. Reuse an approved definition or stakeholder answer exactly within its scope, after checking freshness and access.
