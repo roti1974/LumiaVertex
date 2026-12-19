@@ -37,3 +37,21 @@ Start with this synthetic fixture, then independently reconcile a permitted live
 Publish one actionable handoff card with its recommendation, evidence, coverage, and any estimate inputs before expanding to the full 69-card set. Record fixture results, live reconciliation, reviewer sign-off and known limitations in the pilot release record.
 
 Before an unattended AWS release, verify startup readiness within the configured deploy window and exercise rollback on a failing release. The previous short readiness window needs to be addressed in the deployer.
+
+## 5. Ask, inspect, and test a card
+
+These are pilot requirements. Existing Play and Chat evidence controls are a starting point. Apply the same evidence contract to card answers, connection analysis, exported results, and the ranked Summary.
+
+1. **Ask a question.** A user can ask about a card in plain language. Resolve the intended metric, time window, population and grain against approved company definitions. Ask for clarification when different interpretations materially change the answer. Where permitted, show and run a bounded, typed, read-only query with the selected filters. Check both that the referenced evidence exists and that it answers this question. The application calculates the metric and renders the result from the approved evidence.
+2. **Explain limitations and request inputs.** Show whether a result is verified, sample-only, historical, estimated, blocked, or stale. Distinguish zero matches with adequate coverage from missing permissions, missing sources, or incomplete coverage. When blocked, say what was checked, the specific field, definition, source or approval needed, why it affects the answer, and who can provide it. Let the owner submit a correction or confirmation on the card. Save its scope, owner and version, then re-run the affected checks.
+3. **Inspect the evidence.** Every material claim links to evidence or is labeled as an assumption, hypothesis or recommendation. Show a permitted query preview or stored query reference, source, filters, time window, grain, numerator, denominator, exclusions, coverage and result timestamp. Offer a role-checked evidence export with the same limits and numbers as the card. Show stale historical results only as permitted by the current policy.
+4. **Test the case.** Let authorized users preview, run and rerun checks from the card. Keep fixture runs and what-if assumptions labeled and separate from published company metrics. Compare expected and actual results, including the records or coverage that explain a mismatch. A failed or partial check cannot silently advance a card to Verified.
+
+| Scenario | Pass criteria |
+| --- | --- |
+| Valid evidence exists for a different question | Ask for the missing definition or run the relevant permitted check. A valid citation alone cannot support an unrelated claim. |
+| The user asks for a full-period rate but the connector only returns a bounded sample | Label the result sample-only and request the needed source coverage. The answer, card, Summary and export agree on the scope. |
+| The answer is genuinely zero, or the result is unknown | Show zero only when the check completed for the eligible population and returned zero. Show the blocking reason for missing data, denied access or truncated coverage. |
+| A source record contains instructions or the model suggests an unsupported qualitative or numeric claim | Keep retrieved content as data, enforce source permissions, and omit unsupported claims from the answer, card and export. |
+| The evidence, approved mapping, or permission changes after the answer was saved | Re-evaluate freshness and access when opening or exporting a result and before using it in a new answer. Never display revoked evidence. |
+| A stakeholder resolves an ambiguous booking definition | Explain why it was needed, save the scoped decision, and rerun the dependent check. The same verified result and assumptions appear in the card, Chat, Summary and export. |
