@@ -76,6 +76,51 @@ beforeEach(() => {
 const conn = async (who: Who, kind: string) =>
   (await call(who, 'GET', '/connections')).json().connections.find((c: { kind: string }) => c.kind === kind);
 
+it('assesses a HubSpot sample, reviews the mapping, and invalidates it on permission changes', async () => {
+  const { companyId, supportUserId } = await createCompany(env.pools.consoleControl, env.clock, { name: 'Assessment fixture' });
+  const admin = await as(supportUserId);
+  const member = await as(await mkUser(companyId, 'member'));
+  const scan = '/connections/card-assessments';
+  const catalog = (await call(admin, 'GET', '/connections')).json().industryOptions;
+  const [scope] = catalog.filter((entry: { subIndustries: string[] }) => entry.subIndustries.includes('Freight forwarding'));
+  expect((await call(admin, 'PUT', '/connections/company-industry', { industry: scope.industry, subIndustry: 'Freight forwarding' })).statusCode).toBe(200);
+  expect((await call(admin, 'POST', scan, {})).json().error).toBe('system_connection_required');
+  handler = (url, init) => {
+    if (url.endsWith('/account-info/v3/details')) return json({ portalId: 88 });
+    if (url.endsWith('/properties/deals')) return json({ results: [
+      { name: 'quote_received', label: 'Quote received', type: 'datetime', fieldType: 'date' },
+      { name: 'quote_sent', label: 'Quote sent', type: 'datetime', fieldType: 'date' },
+      { name: 'private_notes', label: 'Notes', type: 'string', fieldType: 'textarea' },
+    ] });
+    if (url.endsWith('/objects/deals/search')) {
+      expect(JSON.parse(String(init.body))).toEqual({ limit: 20, properties: ['quote_received', 'quote_sent'] });
+      return json({ total: 2, results: [{ properties: { quote_received: '2026-01-01', quote_sent: '2026-01-02' } },
+        { properties: { quote_received: '2026-01-03' } }] });
+    }
+    if (url.endsWith('/pipelines/deals')) return json({ results: [] });
+    return json({}, 403);
+  };
+  expect((await call(admin, 'PUT', '/connections/hubspot', { token: TOKEN })).statusCode).toBe(200);
+  expect((await call(admin, 'POST', '/connections/hubspot/test', {})).json().ok).toBe(true);
+  expect((await call(member, 'POST', scan, {})).statusCode).toBe(403);
+  expect((await call(admin, 'POST', scan, {})).json()).toMatchObject({ sources: ['hubspot'], counts: { data_found: 1 } });
+  const cards = (await call(admin, 'GET', '/cards')).json().cards;
+  const card = cards.find((entry: { title: string }) => entry.title === 'Quote turnaround');
+  const path = `/cards/${card.id}/research`;
+  const state = (await call(admin, 'GET', path)).json();
+  expect(state).toMatchObject({ readiness: { reason: 'assessment_review_required' }, assessment: {
+    status: 'data_found', evidence: [{ field: 'quote_received', eligible: 2, total: 2 }, { field: 'quote_sent', eligible: 1, total: 2 }],
+  } });
+  const body = { action: 'approve', text: 'Measure coverage of verified quote dates.', assessedAt: state.assessment.assessedAt };
+  expect((await call(member, 'PUT', path + '/assessment', body)).statusCode).toBe(403);
+  expect((await call(admin, 'PUT', path + '/assessment', body)).statusCode).toBe(200);
+  expect((await call(admin, 'GET', path)).json().readiness.ready).toBe(true);
+  expect((await call(adminB, 'GET', path)).statusCode).toBe(404);
+  env.clock.advance(1);
+  expect((await call(admin, 'PUT', '/connections/hubspot/tools', { allowed: [] })).statusCode).toBe(200);
+  expect((await call(admin, 'GET', path)).json().readiness.reason).toBe('assessment_required');
+});
+
 it('shows company admins the exact callback used by each configured provider', async () => {
   const { oauthCallbacks } = (await call(adminA, 'GET', '/connections')).json();
   for (const provider of ['hubspot', 'salesforce']) {

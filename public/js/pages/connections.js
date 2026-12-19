@@ -76,11 +76,13 @@ export async function render(root, ctx) {
   const msg = messageBox();
   const list = el('div', { class: 'connections' });
   const companyIndustry = el('section', { class: 'panel company-industry' });
+  const assessment = el('section', { class: 'panel' });
   root.append(
     el('h1', {}, 'Connections'),
-    el('p', { class: 'hint' }, 'Set the company industry once for Play & Chat. Connect business systems below when you are ready. Write access starts disabled.'),
+    el('p', { class: 'hint' }, 'Set the company industry and connect a business system before assessing cards. Write access starts disabled.'),
     msg.node,
     companyIndustry,
+    assessment,
     list,
   );
 
@@ -102,6 +104,27 @@ export async function render(root, ctx) {
   let data = await api('GET', '/connections');
   const open = new Set(); // cards whose setup form is shown (connect / reconnect)
   drawCompanyIndustry();
+  if (data.canEdit) {
+    const feedback = messageBox();
+    const scan = el('button', { type: 'button', class: 'primary', onclick: async () => {
+      scan.disabled = true;
+      feedback.show('Sampling the permitted fields and assessing the board…', 'notice');
+      try {
+        const { counts, sources } = await api('POST', '/connections/card-assessments', {});
+        feedback.show(`Checked ${sources.map((kind) => SYSTEMS[kind].name).join(', ')}. Data found: ${counts.data_found}. No matching data: ${counts.no_matching_data}. Needs mapping: ${counts.needs_mapping}. Not relevant: ${counts.not_relevant}. Open a card to review.`, 'notice');
+      } catch (error) {
+        feedback.show({ company_industry_required: 'Save the company industry first.',
+          system_connection_required: 'Connect and test a CRM or operations system first.',
+          assessment_source_unavailable: 'Could not sample the connection. Check read permissions and try again.',
+          connection_changed: 'A connection changed during the scan. Run it again.',
+          assessment_running: 'An assessment is already running.',
+        }[error.error] ?? 'Could not finish the card assessment. Try again.');
+      } finally { scan.disabled = false; }
+    } }, 'Assess cards against company data');
+    assessment.append(el('h2', {}, 'Card assessment'),
+      el('p', {}, 'Sample connected records to see which cards have matching data. Review the proposed mapping on each card.'),
+      scan, feedback.node);
+  } else assessment.hidden = true;
 
   async function reload() {
     data = await api('GET', '/connections');
@@ -136,7 +159,7 @@ export async function render(root, ctx) {
         : 'Choose your industry to enable the matching Base Company guide in card Play & Chat.');
     const save = el('button', { type: 'submit', class: 'primary' }, 'Save company industry');
     companyIndustry.replaceChildren(el('h2', {}, 'Company industry'),
-      el('p', { class: 'hint' }, 'This setting enables card Play & Chat even before a CRM or operations system is connected.'),
+      el('p', { class: 'hint' }, 'This setting selects the reference guide for your industry.'),
       el('form', { class: 'inline-form', onsubmit: async (event) => {
         event.preventDefault();
         if (!industry.value || !sub.value) return;
