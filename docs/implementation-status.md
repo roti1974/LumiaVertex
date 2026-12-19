@@ -22,6 +22,7 @@ This is the delivery checklist for the [onboarding and AI agent design](onboardi
 | Overall Discovery | A cited company brief that covers processes, owners, handoffs, pain points, data coverage and unresolved questions, then informs card localization. |
 | Full freight-forwarding card set | Author the reusable set against all 69 reference cards across 10 populated lanes. Add explicit data requirements, validation criteria and company-specific skills for every supported card. Keep historical customer facts in Base Company. |
 | Company roadmap ranking | Rank approved company opportunities from verified impact, urgency, evidence quality and implementation effort. Show blockers, assumptions and sources for each recommendation. |
+| User-facing query and evidence review | Let users ask new questions, inspect the approved query and coverage, provide missing inputs with a reason, and test or rerun a case. Use the same evidence, freshness and permission checks in Chat, connection analysis, cards, Summary and exports. See the [query and case-testing release gate](freight-pilot-release-gates.md#5-ask-inspect-and-test-a-card). |
 
 ## Four pilot work items
 
