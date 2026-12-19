@@ -33,6 +33,10 @@ This is the delivery checklist for the [onboarding and AI agent design](onboardi
 
 All four are pending implementation or pilot verification. The [freight-forwarding pilot release gates](freight-pilot-release-gates.md) contain their pass/fail criteria.
 
+### Agent automation and independent review
+
+Implement [specialist delegation, independent review, and the guided decision flow](agent-delegation-and-review.md) as part of the four pilot work items. Start with one approved business model and booking-to-shipment query, then use a separate evaluation set to verify output quality. This work is planned.
+
 ## Pilot acceptance
 
 Authorize one CRM and one independent freight-forwarding operations source. Confirm an ambiguous business definition with the stakeholder, validate a booking-to-shipment join and reproduce a ranked card's metric from approved source results. Exercise the CRM-only path, unauthorized writes, protected fields, revocation, tenant isolation and pause, resume and reset while a run is in progress.
