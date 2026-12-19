@@ -131,6 +131,8 @@ Each agent reads its configured platform skill. Company-specific skills, artifac
 
 The **application** executes the Validation Planner's proposed tests. It records the actual result, coverage, pass or fail reason, evidence and any stakeholder decision needed before dependent work can proceed.
 
+The [agent delegation and review plan](agent-delegation-and-review.md) defines how agents request specialist work, run independent reviews, and resolve routine questions before involving a stakeholder.
+
 ## Workflow implementation
 
 Use the existing TypeScript application and model SDK. Store per-company runs, steps, attempts, feedback, checkpoints and events in PostgreSQL. A background worker claims eligible steps and calls a model task only where interpretation, synthesis or question drafting is needed. The application owns credentials, allowed fields, query execution, calculations, approvals, retries and state transitions. Derive progress from persisted events. A separate agent framework is optional if the number of workflows or queues later makes orchestration difficult to maintain.
