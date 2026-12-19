@@ -49,6 +49,16 @@ A skill is versioned investigation guidance. An agent is a defined model task wi
 
 The shared platform skills live in **Console → Skills**. **Console → Base Company** holds separate Markdown for each sub-industry's business guide and investigation instructions. **Console → Data dictionaries** holds provider templates. **Console → Default cards** holds base cards and their skills. Opening a company card and choosing **Skill** shows the base card instructions and the current approved company card skill. Record the versions used by each run. Source records, notes and transcripts are data. They cannot change tool access or the system's instructions.
 
+## Which agent uses each kind of default guidance?
+
+| Guidance | Agent and how it uses it | Status |
+| --- | --- | --- |
+| Sub-industry business guide and investigation instructions, plus the default dictionary and provider instructions for the connected system | **Dictionary Builder** starts from these defaults after the company’s sub-industry is selected. It uses the permitted schema and samples to draft a dictionary and query instructions for that company’s connection. | Implemented |
+| Full sub-industry business guide and investigation instructions | **Overall Discovery** uses these to understand the company’s operating model and decide what to investigate. Its brief draws on validated company data and stakeholder confirmations. | Planned |
+| Each default card’s investigation skill and acceptance criteria | **Card Assessor** uses these as the starting point for that card. It combines them with the relevant sub-industry guidance, the Overall Discovery brief, and the card’s validated evidence to draft a company-specific skill. | Planned |
+
+For freight forwarding, see the [business guide](dictionaries/freight-forwarding/business-guide.md) and [investigation instructions](dictionaries/freight-forwarding/instructions.md). The source defaults cover [HubSpot](dictionaries/freight-forwarding/hubspot.md), [Salesforce](dictionaries/freight-forwarding/salesforce.md), and [operations systems](dictionaries/freight-forwarding/operations.md).
+
 ## Workflow implementation
 
 Use the existing TypeScript application and model SDK. Store per-company runs, steps, attempts, feedback, checkpoints and events in PostgreSQL. A background worker claims eligible steps and calls a model task only where interpretation, synthesis or question drafting is needed. The application owns credentials, allowed fields, query execution, calculations, approvals, retries and state transitions. Derive progress from persisted events. A separate agent framework is optional if the number of workflows or queues later makes orchestration difficult to maintain.
