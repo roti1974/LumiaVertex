@@ -71,3 +71,19 @@ Give each card one visible next action based on its state. Keep **Ask**, **Under
 While work runs, show the current action in words, such as “Checking which bookings have shipments,” along with the status of completed checks. If a check fails, keep the question and filters visible and show a useful recovery action. If the stakeholder returns later, surface the next unanswered question or review task on the card.
 
 **Usability pass:** A freight operations user unfamiliar with Vertex can start from the booking handoff card, ask a suggested question, answer or route the mapping question, explain the result and why it is trustworthy, and rerun the check without help from the project team or writing SQL. Test the same journey with incomplete source coverage and verify the user can tell what is missing, why it matters, and how to continue.
+
+## 7. End-to-end tests for multi-agent analysis
+
+Run the same representative questions against each enabled execution mode on a fixed, authorized fixture. Compare the structured facts and evidence rather than the phrasing. Capture which mode ran, source access, model and skill versions, completed checks, and any human decisions. Include both common questions and held-out phrasings the agents do not receive as examples.
+
+| Test | Expected behavior |
+| --- | --- |
+| Simple question with an approved query | Uses the approved query directly. Shows the answer, date range and evidence without requiring the user to select agents or confirm a settled definition. |
+| One complex cross-system question | Starts the necessary specialist work automatically. All required branches reconcile against the fixture, independent checks reject wrong joins, and the user gets one detailed report with sources and limitations. |
+| SDK or provider fails, omits evidence, or proposes an unauthorized tool | Block that result. Resume through Vertex-managed steps only when they can honor the same policy and data scope. Explain any unresolved gap without asking the user to pick an execution mode. |
+| Suggested follow-up uses the same cohort | Offer a relevant question such as separating first attempts from two-way contacts. Keep the approved cohort and definitions and state the one change to the analysis. Reconcile results with the report and export. |
+| Follow-up changes the cohort or access changes mid-run | Show the change in period, filters or definition before comparing results. Recheck permissions before reading, resuming, or exporting. Ensure previous or cached results cannot bypass current permissions. |
+| Partial source failure, late response or duplicate retry | Clearly identify missing source coverage. Preserve completed authorized work without publishing a partial total as complete. Ensure late or repeated results cannot create duplicate cards or overwrite approved results. |
+| CRM-coded loss reason conflicts with permitted communication evidence | Show the recorded reason separately from directly stated, inferred, and unknown reasons. Reconcile category counts and never treat missing transcripts as evidence of no reply. |
+
+Treat any permission bypass, unsupported verified claim, or mismatched headline number across Chat, card, Summary and export as a failed release gate. The fixture and usability checks supplement the live pilot with an authorized company and two independent sources.
