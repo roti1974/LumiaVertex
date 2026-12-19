@@ -29,6 +29,9 @@ import { getAiSettingsForCompany } from '../aiSettings.js';
 import { draftCrossSystemMapping, draftDictionary, planDictionaryRead, suggestIndustry, summarizeDictionarySample, type SystemMappingEvidence } from '../connections/dictionaryAi.js';
 import { loadDictionaryTemplates } from '../connections/dictionaryTemplates.js';
 import { loadIndustryCatalog } from '../connections/industryCatalog.js';
+import { assessCard, currentSources, sourcesStillCurrent, type SourceVersion } from '../cards/assessment.js';
+import { copySeedIfNeeded } from '../cards/seed.js';
+import { cardInput, FIELD_COLUMNS, FIELD_NAMES } from '../cards/schema.js';
 
 type CompanySession = Session & { companyId: string };
 
@@ -590,6 +593,83 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
   const oauthCallback = (provider: 'hubspot' | 'salesforce') =>
     `${config.appBaseUrl}/connections/${provider}/callback`;
 
+  const assessing = new Set<string>();
+  app.post('/connections/card-assessments', async (req, reply) => {
+    const s = requireAdmin(req, reply);
+    if (!s) return reply;
+    if (assessing.has(s.companyId)) return reply.code(409).send({ error: 'assessment_running' });
+    assessing.add(s.companyId);
+    try {
+      const industry = (await control.query<{ industry: string | null; sub_industry: string | null }>(
+        'select industry, sub_industry from companies where id = $1', [s.companyId],
+      )).rows[0];
+      if (!industry?.industry || !industry.sub_industry) return reply.code(409).send({ error: 'company_industry_required' });
+      const candidates = await withCompany(data, s.companyId, async (client) => {
+        const rows = await currentSources(client);
+        return Promise.all(rows.map(async (source) => ({ ...source, row: await getRow(client, source.kind), masks: await loadMaskOverrides(client, source.kind) })));
+      });
+      const sources: Array<SourceVersion & { profile: SystemProfile }> = [];
+      for (const { row, masks, ...source } of candidates) {
+        const approval = source.kind === 'operations' ? await approvalFor(s.companyId, row?.address ?? null) : null;
+        if (statusOf(row, approval) !== 'connected') continue;
+        try {
+          const { sampling } = dictionarySample(20, masks);
+          const profile = await runProfile(s, source.kind, { ...sampling, includeRelationships: false, capture() {} });
+          sources.push({ ...source, profile: { objects: profile.objects.map((object) => ({ ...object,
+            fields: object.fields.filter((field) => sampling.canRead(object.name, field)),
+          })) } });
+        } catch (error) {
+          if (!(error instanceof ConnectorError)) throw error;
+          req.log.warn({ kind: source.kind, code: error.code }, 'Card assessment could not sample connection');
+        }
+      }
+      if (!sources.length) return reply.code(409).send({ error: candidates.length ? 'assessment_source_unavailable' : 'system_connection_required' });
+      await copySeedIfNeeded(data, control, s.companyId, clock);
+      const defaults = (await control.query<{ fields: unknown }>(`select (d.fields - 'domain') || jsonb_build_object('position', d.position) as fields
+        from default_cards d join default_card_sets scope on scope.id = d.set_id
+        where lower(scope.industry) = lower($1) and lower(scope.sub_industry) = lower($2)
+        order by d.position, d.id`, [industry.industry, industry.sub_industry])).rows;
+      const at = clock.now();
+      const versions = sources.map(({ kind, id, updatedAt }) => ({ kind, id, updatedAt }));
+      const counts = await withCompany(data, s.companyId, async (client) => {
+        await client.query('select pg_advisory_xact_lock(hashtextextended($1, 41))', [s.companyId]);
+        if (!await sourcesStillCurrent(client, versions)) return null;
+        for (const entry of defaults) {
+          const card = cardInput.safeParse(entry.fields);
+          if (!card.success) continue;
+          if ((await client.query('select 1 from cards where lower(title) = lower($1) and lower(lane) = lower($2)',
+            [card.data.title, card.data.lane])).rowCount) continue;
+          await client.query(`insert into cards (company_id, created_at, updated_at, ${FIELD_NAMES.map((name) => FIELD_COLUMNS[name]).join(', ')})
+            values ($1,$2,$2,${FIELD_NAMES.map((_, index) => `$${index + 3}`).join(', ')})`,
+          [s.companyId, at, ...FIELD_NAMES.map((name) => card.data[name])]);
+        }
+        const cards = (await client.query<{ id: string; version: number; title: string; investigation_guide: string }>(
+          'select id, version, title, investigation_guide from cards order by id for update',
+        )).rows;
+        const counts = { data_found: 0, no_matching_data: 0, needs_mapping: 0, not_relevant: 0 };
+        for (const card of cards) {
+          const outcome = assessCard(card, sources, at);
+          const saved = await client.query<{ status: keyof typeof counts }>(`insert into card_source_assessments
+            (company_id, card_id, card_version, status, reason, evidence, sources, industry, sub_industry, skill_draft, assessed_at)
+            values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) on conflict (company_id, card_id) do update
+            set card_version = excluded.card_version, status = excluded.status, reason = excluded.reason, evidence = excluded.evidence,
+                sources = excluded.sources, industry = excluded.industry, sub_industry = excluded.sub_industry,
+                skill_draft = excluded.skill_draft, assessed_at = excluded.assessed_at, approved_skill = null, reviewed_by = null
+            where card_source_assessments.status <> 'not_relevant' or card_source_assessments.card_version <> excluded.card_version
+              or card_source_assessments.industry <> excluded.industry or card_source_assessments.sub_industry <> excluded.sub_industry
+            returning status`, [s.companyId, card.id, card.version, outcome.status, outcome.reason, JSON.stringify(outcome.evidence),
+            JSON.stringify(versions), industry.industry, industry.sub_industry, outcome.skill_draft, at]);
+          counts[saved.rows[0]?.status ?? 'not_relevant']++;
+        }
+        return counts;
+      });
+      if (!counts) return reply.code(409).send({ error: 'connection_changed' });
+      return { counts, sources: sources.map(({ kind }) => kind), assessedAt: at };
+    } finally {
+      assessing.delete(s.companyId);
+    }
+  });
+
   app.get('/connections', async (req, reply) => {
     const s = requireCompany(req, reply);
     if (!s) return reply;
@@ -943,6 +1023,7 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
         applied.push(ch);
       }
       await record(c, s, kind, 'masks_changed', { changes: applied });
+      await c.query('update connections set updated_at = greatest($1, updated_at + interval \'1 millisecond\') where kind = $2', [now, kind]);
       return { ok: true };
     });
   });
