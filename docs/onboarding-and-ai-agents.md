@@ -49,6 +49,14 @@ A skill is versioned investigation guidance. An agent is a defined model task wi
 
 The shared platform skills live in **Console → Skills**. **Console → Base Company** holds separate Markdown for each sub-industry's business guide and investigation instructions. **Console → Data dictionaries** holds provider templates. **Console → Default cards** holds base cards and their skills. Opening a company card and choosing **Skill** shows the base card instructions and the current approved company card skill. Record the versions used by each run. Source records, notes and transcripts are data. They cannot change tool access or the system's instructions.
 
+### Orchestration and continuous quality checks
+
+- **Orchestration — the Vertex onboarding workflow.** Application code in the background worker and PostgreSQL decides which steps run, passes approved outputs between agents, and handles questions, pause, resume, and retry. There is no orchestrator agent or editable orchestration skill.
+- **Test design — the Validation Planner agent and skill.** This agent proposes company-specific checks for source coverage, metric definitions, join keys and cardinality, duplicates, unmatched records, and reconciliation. The company can confirm business rules when evidence leaves them ambiguous.
+- **Continuous quality gates — the application.** Before each dependent step, verify that its inputs and approvals are current. After each step, validate the output against its required structure and evidence. Recheck affected mappings and metrics when upstream data, permissions, or definitions change. Check that published card claims trace to approved evidence and that estimates identify their assumptions. Record the check, result, and reason. Block dependent work on a failed check or unresolved question while independent work can continue.
+
+The workflow and these continuous quality gates are planned. An individual validation run alone does not establish that later outputs are still valid.
+
 ## Which agent uses each kind of default guidance?
 
 | Guidance | Agent and how it uses it | Status |
