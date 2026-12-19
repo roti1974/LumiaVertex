@@ -31,6 +31,18 @@ Apply delegation to individual user questions in Card Chat and Play as well as o
 
 **Pass:** A single cross-system question starts independent specialist tasks without a separate user action. The answer reconciles to the approved fixture or returns a precise blocker. Ask the user only when approved definitions and permitted evidence cannot resolve a decision that would change the result.
 
+## Full analysis from one request
+
+A single request can produce a detailed, multi-part report and workbook. Start with the bottom line, then show breakdowns, source coverage, definitions, and recommendations. Follow-up questions reuse the same authorized dataset and definitions. Show what changed if the user requests a different cohort or calculation.
+
+For a high-score lead investigation, confirm the threshold, reporting period, record grain, booking definition, and whether scoring history identifies when the lead first crossed the threshold. Label record creation as a proxy if score history is unavailable and the user approves that fallback. Agents can investigate enrichment and intent, contact attempts and channels, first two-way interactions, follow-ups, orders and cancellations, and permitted email and transcript evidence in parallel.
+
+- Calculate counts, medians, rates, and joins in the application. Keep first outbound attempt, first two-way contact, and booking before outreach distinct. Show denominators, missing timestamps, and source coverage. Report observed associations without claiming outreach caused a booking.
+- Compare CRM-coded loss reasons with reasons directly stated in communications, inferred themes, and unknowns. Keep no reply, unavailable history, and empty transcripts distinct. Preserve links to permitted evidence supporting each classification.
+- If the user asks for all eligible leads, report eligible, processed, skipped, and unavailable counts for the cohort and each evidence stream. Ask about depth only when a scope, access, or practical run constraint requires a decision. Show progress and preserve the run and its versioned evidence for later follow-ups.
+- Offer an export with findings, definitions, per-lead metrics, coverage and read logs, and recommendations. Keep raw correspondence and transcripts out of standard exports. Include them only through an explicitly approved export with appropriate access, masking, and retention.
+- **Pass:** The user can request a new contact-channel breakdown, see its definitions and denominator, and reconcile the report with the export. If no operations orders or usable transcripts are accessible, the answer states precisely which conclusions are blocked.
+
 ## Give the workflow one approved business model
 
 - Store company definitions, source ownership, grain, join rules, filters, and approved queries as versioned records. Allow agents to propose updates. Reuse an approved definition or stakeholder answer exactly within its scope, after checking freshness and access.
