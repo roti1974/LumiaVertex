@@ -123,7 +123,8 @@ export function openCardDrawer(card, { me, onChange } = {}) {
   const detailsTab = el('button', { type: 'button', class: 'tab active', onclick: () => showDetails() }, 'Details');
   const historyTab = el('button', { type: 'button', class: 'tab', onclick: () => showHistory() }, 'History');
   const researchTab = el('button', { type: 'button', class: 'tab', onclick: () => showResearch() }, 'Play & Chat');
-  tabs.append(detailsTab, historyTab, researchTab);
+  const skillTab = el('button', { type: 'button', class: 'tab', onclick: () => showSkill() }, 'Skill');
+  tabs.append(detailsTab, historyTab, researchTab, skillTab);
 
   const canDelete = me && me.role === 'company_admin';
   const del = canDelete
@@ -183,7 +184,7 @@ export function openCardDrawer(card, { me, onChange } = {}) {
   ));
 
   function setTab(selected) {
-    for (const tab of [detailsTab, historyTab, researchTab]) tab.className = tab === selected ? 'tab active' : 'tab';
+    for (const tab of [detailsTab, skillTab, historyTab, researchTab]) tab.className = tab === selected ? 'tab active' : 'tab';
   }
   const research = cardResearch(current.id, {
     visible: () => researchTab.classList.contains('active') && body.isConnected,
@@ -222,6 +223,30 @@ export function openCardDrawer(card, { me, onChange } = {}) {
   function showDetails() {
     setTab(detailsTab);
     body.replaceChildren(form.node);
+  }
+  async function showSkill() {
+    setTab(skillTab);
+    const instructions = el('pre', { class: 'card-skill-text' }, current.investigationGuide || 'Checking default instructions…');
+    const base = el('section', { class: 'panel' }, el('h3', {}, 'Card instructions'),
+      instructions,
+      el('button', { type: 'button', onclick: () => {
+        showDetails();
+        form.inputs.investigationGuide.focus();
+      } }, 'Open card instructions in Details'));
+    const localized = el('section', { class: 'panel', role: 'status' },
+      el('h3', {}, 'Approved company card skill'), el('p', {}, 'Checking assessment…'));
+    body.replaceChildren(base, localized);
+    try {
+      const { assessment, readiness, cardInstructions } = await api('GET', `/cards/${current.id}/research`);
+      instructions.textContent = cardInstructions || current.investigationGuide || 'Card instructions are unavailable.';
+      const approved = readiness?.ready && assessment?.skill;
+      localized.lastElementChild.replaceWith(approved
+        ? el('pre', { class: 'card-skill-text' }, approved)
+        : el('p', {}, 'A current approved company skill is unavailable. See Play & Chat for assessment status.'));
+    } catch {
+      if (!current.investigationGuide) instructions.textContent = 'Could not load default instructions. Reopen this tab to retry.';
+      localized.lastElementChild.textContent = 'Could not load the company skill. Reopen this tab to retry.';
+    }
   }
   async function showHistory() {
     setTab(historyTab);

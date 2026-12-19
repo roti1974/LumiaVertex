@@ -16,6 +16,7 @@ export const industryGuide = z.object({
   industry: z.string().trim().min(1).max(100),
   subIndustry: z.string().trim().min(1).max(100),
   instructions: z.string().trim().min(1).max(6000),
+  businessGuide: z.string().trim().max(40_000).optional(),
 }).strict();
 
 const original = z.object({
@@ -118,7 +119,7 @@ export async function importBaseReference(
     const renamed = await pools.control.query('update companies set name = $1 where id = $2 and name <> $1', [BASE_NAME, id]);
     await admin.query('insert into base_company (company_id) values ($1) on conflict do nothing', [id]);
     await admin.query(
-      'insert into base_industry_guides values ($1, $2, $3) on conflict do nothing',
+      'insert into base_industry_guides (industry, sub_industry, instructions) values ($1, $2, $3) on conflict do nothing',
       [FREIGHT_INDUSTRY, FREIGHT_SUB_INDUSTRY, freightGuide],
     );
     if (imported || renamed.rowCount || !selected.rowCount) {

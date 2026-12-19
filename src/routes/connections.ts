@@ -29,6 +29,7 @@ import { getAiSettingsForCompany } from '../aiSettings.js';
 import { draftCrossSystemMapping, draftDictionary, planDictionaryRead, suggestIndustry, summarizeDictionarySample, type SystemMappingEvidence } from '../connections/dictionaryAi.js';
 import { loadDictionaryTemplates } from '../connections/dictionaryTemplates.js';
 import { loadIndustryCatalog } from '../connections/industryCatalog.js';
+import { loadIndustryGuides } from '../connections/industryGuides.js';
 import { assessCard, currentSources, sourcesStillCurrent, type SourceVersion } from '../cards/assessment.js';
 import { copySeedIfNeeded } from '../cards/seed.js';
 import { cardInput, FIELD_COLUMNS, FIELD_NAMES } from '../cards/schema.js';
@@ -388,7 +389,8 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
           companyInstructions: source.settings?.instructions ?? '', dictionary: source.dictionary, internalInstructions: source.instructions,
           profile: profileForModel(profile, sampling), samples, coverageNote });
       }
-      const draft = await draftCrossSystemMapping({ apiKey: ai.apiKey, model: ai.model }, systems);
+      const guides = await loadIndustryGuides(control, systems.filter((system) => system.industry && system.subIndustry));
+      const draft = await draftCrossSystemMapping({ apiKey: ai.apiKey, model: ai.model }, systems, guides);
       await withCompany(data, s.companyId, (client) => client.query(
         `update cross_system_mappings set draft = $1, drafted_at = $2, run_id = null, started_at = null, last_error_at = null
          where run_id = $3`, [draft, clock.now(), runId],
@@ -492,8 +494,12 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
     });
     if (!source) return reply.code(409).send({ error: 'dictionary_settings_required' });
     const { industry, subIndustry, sampleSize, instructions } = source.settings;
-    const template = (await loadDictionaryTemplates(control)).find((t) =>
-      t.kind === kind && t.industry === industry && t.subIndustry === subIndustry) ?? null;
+    const [templates, [industryGuide]] = await Promise.all([
+      loadDictionaryTemplates(control), loadIndustryGuides(control, [{ industry, subIndustry }]),
+    ]);
+    const template = templates.find((t) => t.kind === kind && t.industry === industry && t.subIndustry === subIndustry)
+      ?? templates.find((t) => t.kind === kind && t.industry === 'Supply chain and logistics'
+        && industry === 'Supply chain' && t.subIndustry === subIndustry) ?? null;
     const { samples, sampling } = dictionarySample(sampleSize, source.masks);
     let profile: SystemProfile;
     try {
@@ -506,7 +512,7 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
     let draft: Awaited<ReturnType<typeof draftDictionary>>;
     try {
       draft = await draftDictionary({ apiKey: ai.apiKey, model: ai.model }, {
-        industry, subIndustry, companyInstructions: instructions, template, profile: modelProfile, samples,
+        industry, subIndustry, companyInstructions: instructions, template, industryGuide, profile: modelProfile, samples,
       });
     } catch {
       return reply.code(502).send({ error: 'draft_unavailable' });
@@ -542,8 +548,8 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
     const source = await withCompany(data, s.companyId, async (client) => {
       const row = await getRow(client, kind);
       if (!row || !(isHostedMcp(row) || kind === 'operations')) return null;
-      const approved = (await client.query<{ dictionary: string; instructions: string }>(
-        'select dictionary, instructions from connection_dictionaries where connection_id = $1 and reviewed_at is not null', [row.id],
+      const approved = (await client.query<{ dictionary: string; instructions: string; industry: string; subIndustry: string }>(
+        'select dictionary, instructions, industry, sub_industry as "subIndustry" from connection_dictionaries where connection_id = $1 and reviewed_at is not null', [row.id],
       )).rows[0];
       if (!approved) return null;
       const mapping = (await client.query<{ approved: string }>(
@@ -566,9 +572,10 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
     if (!objects.length) return reply.code(409).send({ error: 'no_sample_schema' });
     try {
       const companyInstructions = source.company?.instructions ?? '';
+      const [industryGuide] = await loadIndustryGuides(control, [source.approved]);
       const plan = await planDictionaryRead(settings, { question, objects,
         dictionary: source.approved.dictionary, internalInstructions: source.approved.instructions, companyInstructions,
-        crossSystemMapping: source.mapping });
+        crossSystemMapping: source.mapping, industryGuide });
       const selection = new Map<string, Set<string>>();
       for (const item of plan) {
         const permitted = objects.find((object) => object.name === item.name);
@@ -687,10 +694,9 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
       connections,
       companyIndustry,
       industryOptions: await dictionaryOptions(),
-      industryGuideAvailable: companyIndustry.industry ? Boolean((await control.query(
-        'select 1 from base_industry_guides where lower(industry) = lower($1) and lower(sub_industry) = lower($2)',
-        [companyIndustry.industry, companyIndustry.subIndustry],
-      )).rowCount) : false,
+      industryGuideAvailable: companyIndustry.industry && companyIndustry.subIndustry
+        ? Boolean((await loadIndustryGuides(control, [{ industry: companyIndustry.industry, subIndustry: companyIndustry.subIndustry }])).length)
+        : false,
       salesforceAvailable: config.salesforce !== null,
       hubspotOAuthAvailable: Boolean(config.hubspotMcp),
       canEdit,
@@ -731,10 +737,8 @@ export async function connectionRoutes(app: FastifyInstance, opts: ConnectionDep
        values ($1, $2, 'company_industry_changed', $3, $4)`,
       [s.companyId, s.userId, JSON.stringify({ from: previous.rows[0], to: { industry, subIndustry } }), clock.now()],
     );
-    const guide = await control.query(
-      'select 1 from base_industry_guides where lower(industry) = lower($1) and lower(sub_industry) = lower($2)', [industry, subIndustry],
-    );
-    return { companyIndustry: { industry, subIndustry }, industryGuideAvailable: Boolean(guide.rowCount) };
+    const guides = await loadIndustryGuides(control, [{ industry, subIndustry }]);
+    return { companyIndustry: { industry, subIndustry }, industryGuideAvailable: Boolean(guides.length) };
   });
 
   app.put('/connections/hubspot', async (req, reply) => {

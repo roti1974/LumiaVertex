@@ -2,6 +2,8 @@
 
 This design covers the flow from connection to a company-specific roadmap. Start with one CRM and one freight-forwarding operations source. The Base Company reference and the super-admin library supply starting knowledge and examples. Company evidence comes from approved, read-only sources and confirmed company answers.
 
+See the [implementation status](implementation-status.md) for what the application supports today and the remaining work.
+
 ## What the company sees
 
 **Connect** opens provider consent for a supported source. After consent, show the selected account, access summary, and a checked **Mask sensitive record values** setting before **Start discovery**. Only a company admin can change this setting or start the onboarding run.

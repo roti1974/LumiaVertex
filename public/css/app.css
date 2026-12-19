@@ -120,6 +120,7 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
 }
 .card-tile:hover { border-color: var(--accent); }
 .card-title { display: block; font-weight: 600; margin-bottom: 0.35rem; overflow-wrap: anywhere; }
+.card-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; color: var(--muted); margin-top: 0.35rem; font-size: 0.9rem; }
 .add-card { display: flex; flex-direction: column; gap: 0.4rem; margin-top: 0.5rem; }
 .add-card .message { margin: 0; }
 
@@ -138,6 +139,18 @@ tr.clickable:hover { background: #f8f9fb; }
 .summary-table { width: 100%; }
 .summary-table th { text-align: left; font-weight: 400; }
 .summary-table td { text-align: right; font-weight: 600; }
+.summary-opportunities { margin-bottom: 1.5rem; }
+.summary-opportunity-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; }
+.summary-opportunity { overflow-wrap: anywhere; }
+.summary-opportunity h3, .summary-opportunity h4 { margin: 0 0 0.3rem; }
+.summary-opportunity p { margin: 0 0 0.85rem; white-space: pre-line; }
+.summary-opportunity details { margin-top: 0.65rem; }
+.summary-opportunity details > summary { cursor: pointer; margin-bottom: 0.65rem; }
+.summary-metrics { display: flex; flex-wrap: wrap; gap: 0.65rem; }
+.summary-metrics > div { background: var(--accent-soft); border-radius: 0.4rem; padding: 0.45rem 0.6rem; }
+.summary-metrics dt, .summary-assumptions dt { color: var(--muted); font-size: 0.85rem; }
+.summary-metrics dd, .summary-assumptions dd { margin: 0; font-weight: 600; }
+.summary-assumptions { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: 0.5rem; }
 
 /* Drawer */
 .drawer-overlay { position: fixed; inset: 0; background: rgba(20, 26, 38, 0.35); display: flex; justify-content: flex-end; z-index: 10; }
@@ -196,3 +209,4 @@ tr.clickable:hover { background: #f8f9fb; }
 .profile-object > summary { cursor: pointer; }
 .approval-approved { background: var(--ok-soft); color: var(--ok); }
 .approval-rejected { background: var(--danger-soft); color: var(--danger); }
+.card-skill-text { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }

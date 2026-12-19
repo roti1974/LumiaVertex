@@ -14,6 +14,8 @@ import {
   type FieldName,
 } from '../cards/schema.js';
 import { copySeedIfNeeded } from '../cards/seed.js';
+import { decryptForCompany } from '../crypto/companyKey.js';
+import { readReferenceSummary } from '../cards/referenceSummary.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -23,9 +25,9 @@ type CompanySession = Session & { companyId: string };
 /** Company cards: list, create, edit with version checks, delete, history. Data access only through withCompany. */
 export async function cardRoutes(
   app: FastifyInstance,
-  opts: { data: Pool; control: Pool; clock: Clock },
+  opts: { data: Pool; control: Pool; clock: Clock; connectorKey: string },
 ): Promise<void> {
-  const { data, control, clock } = opts;
+  const { data, control, clock, connectorKey } = opts;
 
   function requireCompany(req: FastifyRequest, reply: FastifyReply): CompanySession | null {
     const s = req.session;
@@ -57,15 +59,26 @@ export async function cardRoutes(
     );
   }
 
-  app.get('/cards', async (req, reply) => {
+  async function listCards(req: FastifyRequest, reply: FastifyReply, includeSummary: boolean) {
     const s = requireCompany(req, reply);
     if (!s) return reply;
     await copySeedIfNeeded(data, control, s.companyId, clock);
-    const rows = await withCompany(data, s.companyId, async (c) =>
-      (await c.query(`select ${CARD_COLUMNS} from cards order by lane, position, created_at, id`)).rows,
-    );
-    return { cards: rows.map(rowToCard) };
-  });
+    return withCompany(data, s.companyId, async (c) => {
+      const { rows } = await c.query(`select ${CARD_COLUMNS} from cards order by lane, position, created_at, id`);
+      const cards = rows.map(rowToCard);
+      if (!includeSummary) return { cards };
+      const source = (await c.query<{ contents_enc: string }>(
+        `select contents_enc from sample_reference_files
+         where name = 'AI Automation Roadmap.html'`,
+      )).rows[0];
+      if (!source) return { cards, referenceSummary: null };
+      const archive = decryptForCompany(source.contents_enc, connectorKey, s.companyId);
+      return { cards, referenceSummary: readReferenceSummary(Buffer.from(archive, 'base64').toString('utf8')) };
+    });
+  }
+
+  app.get('/cards', (req, reply) => listCards(req, reply, false));
+  app.get('/cards/summary', (req, reply) => listCards(req, reply, true));
 
   app.post('/cards', async (req, reply) => {
     const s = requireCompany(req, reply);
