@@ -33,7 +33,7 @@ describe('untrusted card text', () => {
     ['summary', summary],
   ] as const) {
     it(`shows as literal text in the ${name} view`, async () => {
-      mockFetch({ 'GET /cards': { body: { cards: [evil] } } });
+      mockFetch({ [name === 'summary' ? 'GET /cards/summary' : 'GET /cards']: { body: { cards: [evil] } } });
       await view.render(root, ctx({ me: member }));
       await flush();
       noActiveElements(root);
@@ -60,6 +60,20 @@ describe('untrusted card text', () => {
 });
 
 describe('views', () => {
+  it('opens the card skill and shows the current approved company instructions', async () => {
+    mockFetch({ 'GET /cards/skill-card/research': { body: {
+      cardInstructions: 'Check the source milestones.',
+      readiness: { ready: true },
+      assessment: { skill: 'Use confirmed shipment milestones.' },
+    } } });
+    const drawer = openCardDrawer(card({ id: 'skill-card' }), { me: member });
+    const tab = [...drawer.overlay.querySelectorAll('button')].find((button) => button.textContent === 'Skill');
+    tab!.click();
+    await flush();
+    expect(drawer.overlay.textContent).toContain('Check the source milestones.');
+    expect(drawer.overlay.textContent).toContain('Use confirmed shipment milestones.');
+  });
+
   it('board groups lanes alphabetically and orders cards by position', async () => {
     mockFetch({
       'GET /cards': { body: { cards: [card({ title: 'b2', lane: 'B', position: 2 }), card({ title: 'b1', lane: 'B', position: 1 }), card({ title: 'a', lane: 'A' })] } },
@@ -114,7 +128,7 @@ describe('views', () => {
   });
 
   it('summary counts by status, priority and lane', async () => {
-    mockFetch({ 'GET /cards': { body: { cards: [card({ status: 'live', lane: 'A' }), card({ status: 'live', lane: 'B', priority: 'high' })] } } });
+    mockFetch({ 'GET /cards/summary': { body: { cards: [card({ status: 'live', lane: 'A' }), card({ status: 'live', lane: 'B', priority: 'high' })] } } });
     await summary.render(root, ctx({ me: member }));
     await flush();
     expect(root.textContent).toContain('2 cards in total.');
@@ -122,6 +136,34 @@ describe('views', () => {
     expect(row('Live')).toBe('2');
     expect(row('High')).toBe('1');
     expect(row('A')).toBe('1');
+  });
+
+  it('ranks active opportunities using saved priorities and opens the selected card', async () => {
+    mockFetch({ 'GET /cards/summary': { body: { cards: [
+      card({ id: 'later', title: 'Review carrier rates', priority: 'medium' }),
+      card({ id: 'high', title: 'Match invoice lines', priority: 'high', evidence: 'Sampled invoice lines', sourceProof: 'Invoice register' }),
+      card({ id: 'parked', title: 'Parked work', status: 'parked', priority: 'high' }),
+    ] } } });
+    await summary.render(root, ctx({ me: member }));
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>('.summary-opportunity .card-tile')];
+    expect(buttons.map((button) => button.querySelector('.card-title')?.textContent)).toEqual([
+      'Match invoice lines', 'Review carrier rates',
+    ]);
+    buttons[0]!.click();
+    expect(document.querySelector('.drawer-head h2')?.textContent).toBe('Match invoice lines');
+  });
+
+  it('shows reference estimates and preserves source text as text', async () => {
+    mockFetch({ 'GET /cards/summary': { body: { cards: [], referenceSummary: {
+      title: 'Roadmap', a: { rate: '20' }, items: [{
+        title: 'Routing reference', issue: '<img src=x>', stat: 'Historical count', vol: '120', auto: '50', min: '10',
+      }],
+    } } } });
+    await summary.render(root, ctx({ me: member }));
+    expect(root.textContent).toContain('Historical Base Company examples and projections.');
+    expect(root.textContent).toContain('10 h/month');
+    expect(root.textContent).toContain('<img src=x>');
+    expect(root.querySelector('img')).toBeNull();
   });
 });
 

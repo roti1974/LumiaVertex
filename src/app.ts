@@ -70,7 +70,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     config: deps.config,
   });
   app.register(meRoutes, { control: deps.pools.control });
-  app.register(cardRoutes, { data: deps.pools.data, control: deps.pools.control, clock: deps.clock });
+  app.register(cardRoutes, { data: deps.pools.data, control: deps.pools.control, clock: deps.clock, connectorKey: deps.config.connectorEncKey });
   app.register(researchRoutes, {
     data: deps.pools.data, control: deps.pools.control, clock: deps.clock, config: deps.config, runner: deps.researchRunner,
   });

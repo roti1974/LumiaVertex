@@ -8,9 +8,10 @@ import type { Config } from '../config.js';
 import type { Pool } from '../db/pools.js';
 import { withCompany } from '../db/withCompany.js';
 import { CARD_COLUMNS, rowToCard } from '../cards/schema.js';
-import { draftSkill, freightCompanySkill, relatedText, ResearchLimit, runResearch, sampleMetricsForCard, type Reference, type ResearchResult } from '../cards/research.js';
+import { cardInstructions, draftSkill, freightCompanySkill, relatedText, ResearchLimit, runResearch, sampleMetricsForCard, type Reference, type ResearchResult } from '../cards/research.js';
 import { sourcesStillCurrent, type Assessment, type SourceVersion } from '../cards/assessment.js';
 import { evidenceWorkbook } from '../cards/researchWorkbook.js';
+import { loadIndustryGuides, type IndustryTag } from '../connections/industryGuides.js';
 
 const id = z.uuid();
 const start = z.object({ id, kind: z.enum(['play', 'chat']), question: z.string().trim().max(1500) }).strict()
@@ -34,20 +35,12 @@ export async function researchRoutes(app: FastifyInstance, opts: {
   const decrypt = (company: string, value: string) => decryptForCompany(value, config.connectorEncKey, company);
   const prefix = '/cards/:cardId/research';
   const runPath = prefix + '/:runId';
-  type Industry = { industry: string; subIndustry: string };
+  type Industry = IndustryTag;
   async function industryGuides(client: PoolClient, ownSource?: Industry) {
     const tags = ownSource ? [ownSource] : (await client.query<Industry>(
       'select distinct industry, sub_industry as "subIndustry" from connection_dictionary_settings order by 1, 2',
     )).rows;
-    if (!tags.length) return [];
-    return (await control.query<Industry & { instructions: string }>(
-      `select g.industry, g.sub_industry as "subIndustry", g.instructions
-       from base_industry_guides g
-       where exists (
-         select 1 from jsonb_to_recordset($1::jsonb) as t(industry text, "subIndustry" text)
-         where lower(t.industry) = lower(g.industry) and lower(t."subIndustry") = lower(g.sub_industry)
-       ) order by 1, 2 limit 4`, [JSON.stringify(tags)],
-    )).rows;
+    return (await loadIndustryGuides(control, tags)).slice(0, 4);
   }
   const companyIndustry = async (company: string): Promise<Industry | undefined> => {
     const { rows } = await control.query<{ industry: string | null; subIndustry: string | null }>(
@@ -110,7 +103,10 @@ export async function researchRoutes(app: FastifyInstance, opts: {
     const companyTag = await companyIndustry(company);
     await expired(company, cardId);
     const found = await withCompany(data, company, async (c) => {
-      if (!(await c.query('select 1 from cards where id = $1', [cardId])).rowCount) return null;
+      const card = (await c.query(
+        'select title, stage, lane, investigation_guide as "investigationGuide" from cards where id = $1', [cardId],
+      )).rows[0];
+      if (!card) return null;
       const source = (await c.query('select industry, sub_industry as "subIndustry", skill_enc, skill_version from sample_reference')).rows[0];
       const sources = source && req.session?.role === 'company_admin' ? (await c.query<{ name: string }>(
         'select name from sample_reference_files order by name',
@@ -118,11 +114,12 @@ export async function researchRoutes(app: FastifyInstance, opts: {
       const { rows } = await c.query<Run>(
         'select * from card_research_runs where card_id = $1 order by created_at desc, id desc limit 30', [cardId],
       );
-      return { source, sources, rows, guide: source ? null : (await industryGuides(c, companyTag))[0],
+      return { source, sources, rows, card, guide: source ? null : (await industryGuides(c, companyTag))[0],
         readiness: await readiness(c, company, cardId, companyTag) };
     });
     if (!found) return reply.code(404).send({ error: 'not_found' });
     return {
+      cardInstructions: cardInstructions(found.card),
       reference: found.source ? {
         industry: found.source.industry, subIndustry: found.source.subIndustry, sample: true,
         files: found.sources,
@@ -327,10 +324,7 @@ export async function researchRoutes(app: FastifyInstance, opts: {
             companySkill: claimed.reference?.skill_enc ? decrypt(company, claimed.reference.skill_enc)
               : claimed.reference ? freightCompanySkill : '',
             industryGuides: claimed.guides,
-            cardSkill: claimed.assessment?.approved_skill || claimed.card.investigationGuide || [
-              `Investigate "${claimed.card.title}" in the ${claimed.card.stage || claimed.card.lane} workflow.`,
-              'Use the card description and examples to understand the issue. Check its KPI, existing evidence, and proof fields before proposing what to investigate next.',
-            ].join('\n'),
+            cardSkill: claimed.assessment?.approved_skill || cardInstructions(claimed.card),
             roadmap: JSON.stringify(reference.board).slice(0, 4500),
             guidance: relatedText(`${claimed.card.title} ${claimed.card.lane} ${body.question}`, reference.documents),
             sourceWorkbooks: reference.workbooks,

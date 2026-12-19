@@ -30,13 +30,13 @@ export function boardTabs(current) {
 }
 
 /** Common shell for the four board views: loads the cards, draws the view, reopens after edits. */
-export async function boardPage(root, ctx, current, draw) {
+export async function boardPage(root, ctx, current, draw, endpoint = '/cards') {
   const content = el('div', { class: 'board-content' });
   root.append(boardTabs(current), content);
   const refresh = async () => {
-    const { cards } = await api('GET', '/cards');
+    const { cards, referenceSummary } = await api('GET', endpoint);
     content.replaceChildren();
-    draw(content, cards, { open, refresh });
+    draw(content, cards, { open, refresh, referenceSummary });
   };
   const open = (card) => openCardDrawer(card, { me: ctx.me, onChange: refresh });
   await refresh();
@@ -48,5 +48,6 @@ export function cardButton(card, open) {
     { type: 'button', class: 'card-tile', onclick: () => open(card) },
     el('span', { class: 'card-title' }, card.title),
     chips(card),
+    card.what ? el('span', { class: 'card-description' }, card.what) : null,
   );
 }
